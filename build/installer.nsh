@@ -4,8 +4,8 @@
   IfFileExists "$PROGRAMFILES32\WinFsp\bin\winfsp-x64.dll" teledisco_winfsp_ok 0
   IfFileExists "$PROGRAMFILES64\WinFsp\bin\winfsp-x64.dll" teledisco_winfsp_ok 0
   IfFileExists "$INSTDIR\resources\vendor\winfsp.msi" 0 teledisco_winfsp_ok
-    DetailPrint "Instalando o WinFsp (componente da unidade de disco)..."
+    DetailPrint "Installing WinFsp (drive component)..."
     ExecWait '"$SYSDIR\msiexec.exe" /i "$INSTDIR\resources\vendor\winfsp.msi" /passive /norestart' $0
-    DetailPrint "WinFsp: código $0"
+    DetailPrint "WinFsp: exit code $0"
   teledisco_winfsp_ok:
 !macroend

@@ -63,8 +63,8 @@ function decifrarSegredo(enc) {
 
 function lerArquivoConfig() {
   for (const f of [configFile, configFile + '.bak']) {
-    try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); if (f !== configFile) registrar('config.json ilegível: usando a cópia de segurança'); return j; }
-    catch (e) { if (e.code !== 'ENOENT') registrar(`${path.basename(f)} ilegível: ${e.message}`); }
+    try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); if (f !== configFile) registrar('config.json unreadable: using the backup copy'); return j; }
+    catch (e) { if (e.code !== 'ENOENT') registrar(`${path.basename(f)} unreadable: ${e.message}`); }
   }
   return {};
 }
@@ -72,13 +72,13 @@ function lerArquivoConfig() {
 function loadConfig() {
   const raw = lerArquivoConfig();
   const cfg = { ...raw };
-  registrar(`--- Iniciando v${app.getVersion()} (${app.isPackaged ? 'instalado' : 'dev'}) dados=${dataDir} cifra=${safeStorage.isEncryptionAvailable()}`);
+  registrar(`--- Starting v${app.getVersion()} (${app.isPackaged ? 'installed' : 'dev'}) data=${dataDir} encryption=${safeStorage.isEncryptionAvailable()}`);
   for (const k of SECRET_KEYS) {
     if (raw[k + 'Enc']) {
-      try { cfg[k] = decifrarSegredo(raw[k + 'Enc']); registrar(`${k}: lido (${cfg[k].length})`); }
-      catch (e) { cfg[k] = ''; naoLidos[k] = raw[k + 'Enc']; registrar(`${k}: NÃO consegui decifrar (mantido no arquivo): ${e.message}`); }
+      try { cfg[k] = decifrarSegredo(raw[k + 'Enc']); registrar(`${k}: read (${cfg[k].length})`); }
+      catch (e) { cfg[k] = ''; naoLidos[k] = raw[k + 'Enc']; registrar(`${k}: could NOT decrypt (kept in the file): ${e.message}`); }
       delete cfg[k + 'Enc'];
-    } else if (raw[k]) registrar(`${k}: em texto (será cifrado)`);
+    } else if (raw[k]) registrar(`${k}: in plain text (will be encrypted)`);
   }
   return cfg;
 }
@@ -128,7 +128,7 @@ function createWindow() {
     e.preventDefault();
     win.hide();
     if (!config.trayHintShown && tray) {
-      tray.displayBalloon({ title: 'Xerife TeleDisco', content: 'Continua rodando aqui na bandeja. A unidade segue montada.', iconType: 'info' });
+      tray.displayBalloon({ title: 'Xerife TeleDisco', content: 'Still running here in the tray. The drive stays mounted.', iconType: 'info' });
       config.trayHintShown = true; saveConfig(config);
     }
     if (!config.ytOpened) { config.ytOpened = true; saveConfig(config); shell.openExternal(YT_URL); }
@@ -138,13 +138,13 @@ function createWindow() {
 function updateTray(state) {
   if (!tray) return;
   const m = state && state.mounted;
-  tray.setToolTip(m ? `Xerife TeleDisco — unidade ${m.letter}: montada` : 'Xerife TeleDisco');
+  tray.setToolTip(m ? `Xerife TeleDisco — drive ${m.letter}: mounted` : 'Xerife TeleDisco');
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Abrir Xerife TeleDisco', click: () => { win.show(); win.focus(); } },
-    m ? { label: `Abrir unidade ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Montar unidade', enabled: state && state.status === 'conectado', click: () => doMount() },
-    m ? { label: 'Desmontar', click: () => engine.unmount() } : { type: 'separator' },
+    { label: 'Open Xerife TeleDisco', click: () => { win.show(); win.focus(); } },
+    m ? { label: `Open drive ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
+    m ? { label: 'Unmount', click: () => engine.unmount() } : { type: 'separator' },
     { type: 'separator' },
-    { label: 'Sair', click: () => quitApp() },
+    { label: 'Quit', click: () => quitApp() },
   ]));
 }
 
@@ -154,14 +154,14 @@ function instalarWinfsp() {
   if (winfspInstalled()) return Promise.resolve(true);
   if (!fs.existsSync(winfspMsi)) return Promise.resolve(false);
   if (instalandoWinfsp) return instalandoWinfsp;
-  engine.log('Instalando o WinFsp (componente da unidade). Confirme a permissão do Windows...');
+  engine.log('Installing WinFsp (drive component). Confirm the Windows prompt...');
   instalandoWinfsp = new Promise((resolve) => {
     const p = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'msiexec.exe'), ['/i', winfspMsi, '/passive', '/norestart'], { windowsHide: false });
     p.on('error', () => resolve(-1));
     p.on('exit', (code) => resolve(code));
   }).then((code) => {
     const ok = winfspInstalled();
-    engine.log(ok ? 'WinFsp instalado: unidade sem limite de tamanho.' : `O WinFsp não foi instalado (código ${code}). A unidade vai funcionar no modo limitado.`);
+    engine.log(ok ? 'WinFsp installed: the drive has no size limit.' : `WinFsp was not installed (code ${code}). The drive will run in limited mode.`);
     instalandoWinfsp = null;
     engine._emit();
     return ok;
@@ -177,13 +177,13 @@ async function doMount(letter) {
     await instalarWinfsp();
   }
   try { return await engine.mount(letter); }
-  catch (e) { engine.log('Erro ao montar:', e.message); throw e; }
+  catch (e) { engine.log('Error mounting:', e.message); throw e; }
 }
 
 async function quitApp() {
   const busy = engine && engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo');
   if (busy) {
-    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Esperar', 'Sair mesmo assim'], defaultId: 0, cancelId: 0, title: 'Envio em andamento', message: 'Há arquivos sendo enviados ao Telegram agora. Se sair, essas cópias são interrompidas e o Windows avisa que não terminaram: é só copiar de novo depois.' });
+    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: 'Files are being sent to Telegram right now. If you quit, those copies are interrupted and Windows will warn that they did not finish: just copy them again later.' });
     if (r.response === 0) return;
   }
   quitting = true;
@@ -211,7 +211,7 @@ app.whenReady().then(async () => {
   // reconecta sozinho e monta se estava configurado
   try {
     await engine.resume();
-  } catch (e) { engine.log('Não reconectou:', e.message); }
+  } catch (e) { engine.log('Did not reconnect:', e.message); }
   engine.refreshLetters();
 });
 
@@ -221,18 +221,18 @@ app.on('before-quit', (e) => { if (!quitting) { e.preventDefault(); quitApp(); }
 // ---------- IPC (só invoke; o renderer não tem Node) ----------
 const wrap = (fn) => async (_e, ...args) => {
   try { return { ok: true, data: await fn(...args) }; }
-  catch (e) { const m = traduz(e); if (engine) engine.log('Erro:', m); return { ok: false, error: m }; }
+  catch (e) { const m = traduz(e); if (engine) engine.log('Error:', m); return { ok: false, error: m }; }
 };
 function traduz(e) {
   const m = e.errorMessage || e.message || String(e);
   const map = {
-    PHONE_NUMBER_INVALID: 'Número de telefone inválido. Digite com DDD, ex.: +55 00 00000-0000',
-    PHONE_CODE_INVALID: 'Código incorreto.',
-    PHONE_CODE_EXPIRED: 'Código expirou. Peça outro.',
-    PASSWORD_HASH_INVALID: 'Senha de verificação em duas etapas incorreta.',
-    API_ID_INVALID: 'Esta cópia do TeleDisco está com a chave do app inválida. Baixe a versão mais nova.',
-    FLOOD_WAIT: 'Muitas tentativas. Aguarde alguns minutos.',
-    PHONE_NUMBER_BANNED: 'Esse número está banido pelo Telegram.',
+    PHONE_NUMBER_INVALID: 'Invalid phone number. Include the country code, e.g. +1 555 000 0000',
+    PHONE_CODE_INVALID: 'Wrong code.',
+    PHONE_CODE_EXPIRED: 'The code expired. Request another one.',
+    PASSWORD_HASH_INVALID: 'Wrong two-step verification password.',
+    API_ID_INVALID: 'This copy of TeleDisco has an invalid app key. Download the newest version.',
+    FLOOD_WAIT: 'Too many attempts. Wait a few minutes.',
+    PHONE_NUMBER_BANNED: 'This number is banned by Telegram.',
   };
   for (const k of Object.keys(map)) if (m.includes(k)) return map[k];
   return m;
@@ -250,7 +250,7 @@ ipcMain.handle('montar', wrap((letter) => doMount(letter)));
 ipcMain.handle('desmontar', wrap(() => engine.unmount()));
 ipcMain.handle('instalarWinfsp', wrap(async () => {
   const ok = await instalarWinfsp();
-  if (!ok) throw new Error('O WinFsp não foi instalado. Tente de novo e clique em "Sim" quando o Windows pedir permissão.');
+  if (!ok) throw new Error('WinFsp was not installed. Try again and click "Yes" when Windows asks for permission.');
   // estava no modo limitado: remonta no modo completo
   if (engine.mounter.letter && engine.mounter.mode !== 'rclone') { const L = engine.mounter.letter; await engine.unmount(); await doMount(L); }
   return true;
@@ -295,10 +295,10 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
   return true;
 }));
 ipcMain.handle('escolherPastaCache', wrap(async () => {
-  const r = await dialog.showOpenDialog(win, { title: 'Pasta do cache do TeleDisco', properties: ['openDirectory', 'createDirectory'], defaultPath: engine._pastaCache() });
+  const r = await dialog.showOpenDialog(win, { title: 'TeleDisco cache folder', properties: ['openDirectory', 'createDirectory'], defaultPath: engine._pastaCache() });
   if (r.canceled || !r.filePaths[0]) return null;
   const p = r.filePaths[0];
-  if (engine.mounter.letter && p.toUpperCase().startsWith(engine.mounter.letter + ':')) throw new Error('O cache não pode ficar dentro da própria unidade do TeleDisco.');
+  if (engine.mounter.letter && p.toUpperCase().startsWith(engine.mounter.letter + ':')) throw new Error('The cache cannot live inside the TeleDisco drive itself.');
   return path.join(p, 'TeleDisco-cache');
 }));
 ipcMain.handle('cifraLigar', wrap((senha) => engine.ligarCifra(senha)));

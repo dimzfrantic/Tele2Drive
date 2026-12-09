@@ -17,3 +17,6 @@ artigo/
 
 # configurações locais
 .claude/
+
+# chave do app (nao versionar)
+.apikey.txt

@@ -76,8 +76,8 @@ function get(port, p, range) {
   // ---------- cofre da chave ----------
   const { chave, cofre } = cifra.criarCofre('senha-secreta');
   assert.ok(cifra.abrirCofre(cofre, 'senha-secreta').equals(chave));
-  assert.throws(() => cifra.abrirCofre(cofre, 'errada'), /incorreta/);
-  assert.throws(() => cifra.criarCofre('123'), /6 caracteres/);
+  assert.throws(() => cifra.abrirCofre(cofre, 'errada'), /Wrong encryption password/);
+  assert.throws(() => cifra.criarCofre('123'), /at least 6 characters/);
   const cofre2 = cifra.embrulhar(chave, 'nova-senha-123');
   assert.ok(cifra.abrirCofre(cofre2, 'nova-senha-123').equals(chave) && cofre2.id === cofre.id);
   assert.ok(!JSON.stringify(cofre).includes(chave.toString('base64')), 'a chave não vai aberta no índice');

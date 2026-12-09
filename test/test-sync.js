@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const { IndexStore } = require('../src/index-store');
-const { importarConversas, mesclarIndices, categoria, nomeSeguro } = require('../src/sync');
+const { importarConversas, mesclarIndices, migrarCategorias, categoria, nomeSeguro } = require('../src/sync');
 const { DriveServer } = require('../src/webdav');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tdsync-'));
@@ -26,10 +26,10 @@ const tg = {
 
 (async () => {
   // categorias
-  assert.strictEqual(categoria('a.EXE'), 'Programas');
-  assert.strictEqual(categoria('x', 'video/mp4'), 'Vídeos');
-  assert.strictEqual(categoria('x.rar'), 'Compactados');
-  assert.strictEqual(categoria('x.qqq'), 'Outros');
+  assert.strictEqual(categoria('a.EXE'), 'Programs');
+  assert.strictEqual(categoria('x', 'video/mp4'), 'Videos');
+  assert.strictEqual(categoria('x.rar'), 'Archives');
+  assert.strictEqual(categoria('x.qqq'), 'Other');
   assert.strictEqual(nomeSeguro('a:b?c.'), 'a_b_c');
 
   const index = new IndexStore(path.join(tmp, 'i.json'));
@@ -38,33 +38,33 @@ const tg = {
   const n1 = await importarConversas(tg, index, [chat]);
   assert.strictEqual(n1, 5, 'deveria importar 5 arquivos');
   const raiz = '/Telegram/Mensagens Salvas';
-  assert.ok(index.get(raiz + '/Fotos/foto_1.jpg'));
-  assert.ok(index.get(raiz + '/Programas/App Legal.apk'));
-  assert.ok(index.get(raiz + '/Documentos/contrato.pdf'));
-  assert.ok(index.get(raiz + '/Documentos/contrato (2).pdf'), 'nome repetido vira (2)');
-  assert.ok(index.get(raiz + '/Vídeos/filme_parte 1_.mkv'), 'nome inválido no Windows corrigido');
+  assert.ok(index.get(raiz + '/Photos/foto_1.jpg'));
+  assert.ok(index.get(raiz + '/Programs/App Legal.apk'));
+  assert.ok(index.get(raiz + '/Documents/contrato.pdf'));
+  assert.ok(index.get(raiz + '/Documents/contrato (2).pdf'), 'repeated name becomes (2)');
+  assert.ok(index.get(raiz + '/Videos/filme_parte 1_.mkv'), 'invalid Windows name fixed');
   assert.strictEqual(chat.lastId, 15);
-  const foto = index.get(raiz + '/Fotos/foto_1.jpg');
+  const foto = index.get(raiz + '/Photos/foto_1.jpg');
   assert.deepStrictEqual(foto.parts[0], { msgId: 10, size: 1000, chat: { type: 'self' }, thumb: 'y' });
   assert.strictEqual(foto.mtime, 1700000000 * 1000, 'data do arquivo = data da mensagem');
   console.log('OK: importa e organiza por pastas');
 
   // de novo: nada duplicado; mesmo apagando lastId (varre tudo), reconhece o que já veio
   chat.lastId = 0;
-  index.move(raiz + '/Programas/App Legal.apk', '/App renomeado.apk');
+  index.move(raiz + '/Programs/App Legal.apk', '/App renomeado.apk');
   const n2 = await importarConversas(tg, index, [chat]);
   assert.strictEqual(n2, 0, 'não pode duplicar (nem o que foi movido/renomeado)');
   msgs.push({ id: 20, date: 1700001000, info: { name: 'novo.zip', size: 10, mime: 'application/zip' } });
   const n3 = await importarConversas(tg, index, [chat]);
   assert.strictEqual(n3, 1);
-  assert.ok(index.get(raiz + '/Compactados/novo.zip'));
+  assert.ok(index.get(raiz + '/Archives/novo.zip'));
   console.log('OK: sincronização incremental sem duplicar');
 
   // apagar arquivo importado NÃO apaga mensagem da conversa original; do canal sim
   const apagadas = [];
   const srv = new DriveServer({ index, storage: { deleteMessages: async (ids) => apagadas.push(...ids) }, tmpDir: tmp, token: 'x', log: () => {} });
   index.putFile('/meu.txt', { size: 3, parts: [{ msgId: 999, size: 3 }] });
-  await srv._deleteOrphans(index.remove(raiz + '/Fotos/foto_1.jpg'));
+  await srv._deleteOrphans(index.remove(raiz + '/Photos/foto_1.jpg'));
   await srv._deleteOrphans(index.remove('/meu.txt'));
   assert.deepStrictEqual(apagadas, [999], 'só a mensagem do canal do TeleDisco pode ser apagada');
   console.log('OK: apagar na unidade não apaga a mensagem original');
@@ -88,6 +88,22 @@ const tg = {
   assert.strictEqual(r2.igualAoRemoto, true);
   console.log('OK: mesclagem entre computadores');
 
+  // migração das pastas de categoria em português -> inglês (só o índice muda)
+  const mi = new IndexStore(path.join(tmp, 'mig.json'));
+  for (const d of ['/Telegram/Chat A/Fotos', '/Telegram/Chat A/Vídeos', '/Fotos']) mi.mkdirp(d, true);
+  mi.putFile('/Telegram/Chat A/Fotos/velha.jpg', { size: 3, parts: [{ msgId: 77, size: 3 }] });
+  mi.putFile('/Telegram/Chat A/Vídeos/clipe.mp4', { size: 4, parts: [{ msgId: 78, size: 4 }] });
+  mi.putFile('/Fotos/da-raiz.jpg', { size: 5, parts: [{ msgId: 79, size: 5 }] }); // pasta do usuário: não pode mexer
+  const movidos = migrarCategorias(mi, null);
+  assert.strictEqual(movidos, 2, 'as duas categorias em português viram inglês');
+  assert.ok(mi.get('/Telegram/Chat A/Photos/velha.jpg'), 'arquivo migrado junto com a pasta');
+  assert.ok(mi.get('/Telegram/Chat A/Videos/clipe.mp4'));
+  assert.ok(!mi.get('/Telegram/Chat A/Fotos/velha.jpg'));
+  assert.ok(mi.get('/Fotos/da-raiz.jpg'), 'pasta da raiz criada pelo usuário fica intacta');
+  assert.strictEqual(mi.get('/Telegram/Chat A/Photos/velha.jpg').parts[0].msgId, 77, 'mesma mensagem, sem reenvio');
+  assert.strictEqual(migrarCategorias(mi, null), 0, 'segunda execução não faz nada (idempotente)');
+  console.log('OK: migração das categorias para inglês (idempotente)');
+
   fs.rmSync(tmp, { recursive: true, force: true });
-  console.log('TUDO OK');
-})().catch((e) => { console.error('FALHOU:', e); process.exit(1); });
+  console.log('ALL OK');
+})().catch((e) => { console.error('FAILED:', e); process.exit(1); });

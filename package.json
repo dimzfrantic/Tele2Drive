@@ -1,7 +1,7 @@
 {
   "name": "xerife-teledisco",
   "version": "0.10.0",
-  "description": "Xerife TeleDisco - use o Telegram como uma unidade de disco ilimitada no Windows",
+  "description": "Xerife TeleDisco - use Telegram as an unlimited drive on Windows",
   "main": "main.js",
   "author": "Xerife Tech",
   "license": "MIT",
@@ -14,7 +14,7 @@
   "build": {
     "appId": "tech.xerife.teledisco",
     "productName": "Xerife TeleDisco",
-    "copyright": "Criado por Xerife Tech",
+    "copyright": "Created by Xerife Tech",
     "files": [
       "main.js",
       "preload.js",
@@ -53,10 +53,10 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Xerife TeleDisco",
-      "artifactName": "Xerife-TeleDisco-${version}-instalador.${ext}"
+      "artifactName": "Xerife-TeleDisco-${version}-setup.${ext}"
     },
     "portable": {
-      "artifactName": "Xerife-TeleDisco-${version}-portatil.${ext}"
+      "artifactName": "Xerife-TeleDisco-${version}-portable.${ext}"
     }
   },
   "dependencies": {

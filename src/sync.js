@@ -10,32 +10,37 @@ const { keyOf } = require('./index-store');
 const PASTA_RAIZ = '/Telegram';
 
 const CATEGORIAS = [
-  ['Fotos', /^(jpe?g|png|gif|webp|bmp|heic|heif|tiff?|svg|ico|raw|cr2|nef|dng|psd)$/],
-  ['Vídeos', /^(mp4|mkv|avi|mov|wmv|flv|webm|m4v|3gp|ts|mts|m2ts|mpe?g|vob)$/],
-  ['Músicas', /^(mp3|wav|flac|aac|ogg|oga|opus|m4a|wma|aiff?|mid|midi)$/],
-  ['Documentos', /^(pdf|docx?|xlsx?|xlsm|pptx?|txt|rtf|odt|ods|odp|csv|epub|mobi|azw3?|md|json|xml|html?|srt|ass)$/],
-  ['Programas', /^(exe|msi|msix|appx|apk|apks|xapk|apkm|aab|dmg|pkg|deb|rpm|appimage|bat|cmd|ps1|jar|sh|reg)$/],
-  ['Compactados', /^(zip|rar|7z|tar|gz|tgz|bz2|xz|zst|iso|img|cab)$/],
+  ['Photos', /^(jpe?g|png|gif|webp|bmp|heic|heif|tiff?|svg|ico|raw|cr2|nef|dng|psd)$/],
+  ['Videos', /^(mp4|mkv|avi|mov|wmv|flv|webm|m4v|3gp|ts|mts|m2ts|mpe?g|vob)$/],
+  ['Music', /^(mp3|wav|flac|aac|ogg|oga|opus|m4a|wma|aiff?|mid|midi)$/],
+  ['Documents', /^(pdf|docx?|xlsx?|xlsm|pptx?|txt|rtf|odt|ods|odp|csv|epub|mobi|azw3?|md|json|xml|html?|srt|ass)$/],
+  ['Programs', /^(exe|msi|msix|appx|apk|apks|xapk|apkm|aab|dmg|pkg|deb|rpm|appimage|bat|cmd|ps1|jar|sh|reg)$/],
+  ['Archives', /^(zip|rar|7z|tar|gz|tgz|bz2|xz|zst|iso|img|cab)$/],
 ];
+
+// Folder names from the Portuguese build -> English build.
+// Only the index is renamed: no message is re-uploaded, moved or deleted on Telegram.
+const CATEGORIAS_ANTIGAS = { Fotos: 'Photos', 'Vídeos': 'Videos', 'Músicas': 'Music', Documentos: 'Documents', Programas: 'Programs', Compactados: 'Archives', Outros: 'Other' };
+const RE_CATEGORIA_ANTIGA = new RegExp('^' + PASTA_RAIZ + '/([^/]+)/(' + Object.keys(CATEGORIAS_ANTIGAS).join('|') + ')$');
 
 function categoria(nome, mime) {
   const ext = path.extname(nome || '').slice(1).toLowerCase();
   for (const [cat, re] of CATEGORIAS) if (re.test(ext)) return cat;
   const m = String(mime || '');
-  if (m.startsWith('image/')) return 'Fotos';
-  if (m.startsWith('video/')) return 'Vídeos';
-  if (m.startsWith('audio/')) return 'Músicas';
-  if (/pdf|msword|officedocument|text\//.test(m)) return 'Documentos';
-  if (/android\.package|msdownload|x-msi/.test(m)) return 'Programas';
-  if (/zip|rar|7z|compressed|tar/.test(m)) return 'Compactados';
-  return 'Outros';
+  if (m.startsWith('image/')) return 'Photos';
+  if (m.startsWith('video/')) return 'Videos';
+  if (m.startsWith('audio/')) return 'Music';
+  if (/pdf|msword|officedocument|text\//.test(m)) return 'Documents';
+  if (/android\.package|msdownload|x-msi/.test(m)) return 'Programs';
+  if (/zip|rar|7z|compressed|tar/.test(m)) return 'Archives';
+  return 'Other';
 }
 
 /** Nome válido no Windows. */
 function nomeSeguro(s, padrao) {
   let n = String(s || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
   if (/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(n)) n = '_' + n;
-  if (!n) n = padrao || 'sem nome';
+  if (!n) n = padrao || 'unnamed';
   if (n.length > 150) { const ext = path.extname(n).slice(0, 12); n = n.slice(0, 150 - ext.length) + ext; }
   return n;
 }
@@ -61,7 +66,7 @@ async function importarConversas(tg, index, conversas, { log, progresso, cancela
   let total = 0;
   for (const c of conversas) {
     if (cancelado && cancelado()) break;
-    const pasta = `${PASTA_RAIZ}/${nomeSeguro(c.title, 'Conversa')}`;
+    const pasta = `${PASTA_RAIZ}/${nomeSeguro(c.title, 'Chat')}`;
     const ck = chaveDoRef(c.ref);
     let maior = c.lastId || 0, novos = 0, vistos = 0;
     if (progresso) progresso({ conversa: c.title, novos: 0, vistos: 0 });
@@ -72,7 +77,7 @@ async function importarConversas(tg, index, conversas, { log, progresso, cancela
       if (!info || conhecidas.has(ck + ':' + msg.id)) continue;
       const dir = `${pasta}/${categoria(info.name, info.mime)}`;
       index.mkdirp(dir, true);
-      const p = caminhoLivre(index, `${dir}/${nomeSeguro(info.name, 'arquivo_' + msg.id)}`);
+      const p = caminhoLivre(index, `${dir}/${nomeSeguro(info.name, 'file_' + msg.id)}`);
       const parte = { msgId: msg.id, size: info.size, chat: c.ref };
       if (info.thumb) parte.thumb = info.thumb;
       index.putFile(p, { size: info.size, parts: [parte], mtime: (msg.date || 0) * 1000 || Date.now() });
@@ -83,9 +88,31 @@ async function importarConversas(tg, index, conversas, { log, progresso, cancela
     c.lastId = maior;
     c.sinc = Date.now();
     index.changed();
-    if (log) log(`Sincronização: ${c.title} -> ${novos} arquivo(s) novo(s).`);
+    if (log) log(`Sync: ${c.title} -> ${novos} new file(s).`);
   }
   return total;
+}
+
+/**
+ * Renames legacy Portuguese category folders (\Telegram\<chat>\Fotos) to the English
+ * ones. Idempotent: a second run finds nothing to do. Only index paths change, so no
+ * file is re-uploaded and the Telegram messages stay where they are.
+ */
+function migrarCategorias(index, log) {
+  const alvos = [];
+  for (const n of index.nodes.values()) {
+    if (n.type === 'dir' && RE_CATEGORIA_ANTIGA.test(n.path)) alvos.push(n.path);
+  }
+  let movidos = 0;
+  for (const p of alvos) {
+    const m = p.match(RE_CATEGORIA_ANTIGA);
+    const novo = `${PASTA_RAIZ}/${m[1]}/${CATEGORIAS_ANTIGAS[m[2]]}`;
+    if (index.get(novo)) { if (log) log(`Category migration: kept ${p} (${novo} already exists).`); continue; }
+    try { index.move(p, novo); movidos++; }
+    catch (e) { if (log) log(`Category migration failed for ${p}:`, e.message); }
+  }
+  if (movidos && log) log(`Category migration: ${movidos} folder(s) renamed to English.`);
+  return movidos;
 }
 
 // ---------- mesclagem entre computadores ----------
@@ -145,4 +172,4 @@ function mesclarIndices(base, local, remoto) {
   };
 }
 
-module.exports = { importarConversas, mesclarIndices, categoria, nomeSeguro, chaveDoRef, chaveDaParte, PASTA_RAIZ };
+module.exports = { importarConversas, mesclarIndices, migrarCategorias, categoria, nomeSeguro, chaveDoRef, chaveDaParte, PASTA_RAIZ };
