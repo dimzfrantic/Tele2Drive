@@ -89,11 +89,16 @@ class Mounter {
 
   async _mountRclone({ letter, port, token, label, cacheSizeGB, comCache }) {
     fs.mkdirSync(this.cacheDir, { recursive: true });
+    // rclone buffers uploads in a temp folder. Without --temp-dir it uses the Windows temp
+    // folder on C:, which can hold gigabytes during large copies. Keep it next to the cache.
+    const tmpRclone = path.join(this.cacheDir, 'tmp');
+    fs.mkdirSync(tmpRclone, { recursive: true });
     const args = [
       'mount', ':webdav:', `${letter}:`,
       `--webdav-url=http://127.0.0.1:${port}/`,
       `--webdav-bearer-token=${token}`,
       '--webdav-vendor=other',
+      `--temp-dir=${tmpRclone}`,
       // Padrão: envio direto (cache desligado). A cópia do Windows vai direto para o Telegram, sem gravar
       // nada no disco local. "Com cache" (opção) guarda cópias no disco e permite editar arquivos na unidade.
       ...(comCache ? ['--vfs-cache-mode=full', `--vfs-cache-max-size=${cacheSizeGB || 10}G`, '--vfs-cache-max-age=168h', '--vfs-write-back=3s'] : ['--vfs-cache-mode=off']),
@@ -114,7 +119,12 @@ class Mounter {
       `--config=${this._emptyConf()}`,
     ];
     this.log('Mounting with rclone at', `${letter}:`, comCache ? '(with disk cache)' : '(direct upload, no disk cache)');
-    const proc = spawn(this.rclonePath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const proc = spawn(this.rclonePath, args, {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // Belt and braces: some rclone code paths use os.TempDir() instead of --temp-dir.
+      env: { ...process.env, TMPDIR: tmpRclone, TEMP: tmpRclone, TMP: tmpRclone },
+    });
     this.proc = proc;
     let lastErr = '';
     // avisos normais do modo direto (o Windows tenta reservar o tamanho do arquivo antes de copiar)

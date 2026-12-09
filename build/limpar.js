@@ -14,8 +14,9 @@ const tmp = process.env.TEMP || os.tmpdir();
 const root = path.join(__dirname, '..');
 const all = process.argv.includes('--all');
 
-// electron-builder leaves `t-XXXXXX` staging dirs; NSIS leaves `ns*.tmp` dirs.
-const PADROES = [/^ns[a-zA-Z0-9]{1,10}\.tmp$/, /^t-[a-zA-Z0-9]{6}$/];
+// electron-builder leaves `t-XXXXXX` staging dirs; NSIS leaves `ns*.tmp` dirs;
+// rclone leaves `rclone-spool*` dirs holding upload buffers (can be gigabytes).
+const PADROES = [/^ns[a-zA-Z0-9]{1,10}\.tmp$/, /^t-[a-zA-Z0-9]{6}$/, /^rclone-spool\d+$/];
 
 function tamanho(p) {
   let total = 0;

@@ -220,7 +220,13 @@ class DriveServer {
 
   async _put(req, res, p) {
     if (p === '/') { res.writeHead(405); return res.end(); }
-    const parent = this.index.get(parentOf(p));
+    let parent = this.index.get(parentOf(p));
+    if (!parent || parent.type !== 'dir') {
+      // Some clients (rclone in direct mode) can send the file before the folder's MKCOL lands.
+      // Create the missing parents instead of failing: a 409 here loses the whole upload.
+      try { this.index.mkdirp(parentOf(p)); parent = this.index.get(parentOf(p)); } catch { parent = null; }
+      if (parent && parent.type === 'dir') this.log('Created missing folder for upload:', parentOf(p));
+    }
     if (!parent || parent.type !== 'dir') { await this._readBody(req); res.writeHead(409); return res.end('Parent folder does not exist'); }
     const existing = this.index.get(p);
     if (existing && existing.type === 'dir') { await this._readBody(req); res.writeHead(405); return res.end(); }
