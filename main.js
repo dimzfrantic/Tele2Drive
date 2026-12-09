@@ -7,13 +7,11 @@ const { Engine } = require('./src/engine');
 const { spawn } = require('child_process');
 const { winfspInstalled } = require('./src/mount');
 
-const YT_URL = 'https://www.youtube.com/@xerifetech';
-
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
 // Versão portátil: guarda tudo ao lado do .exe
 const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
-const dataDir = portableDir ? path.join(portableDir, 'TeleDisco-dados') : path.join(app.getPath('userData'), 'dados');
+const dataDir = portableDir ? path.join(portableDir, 'Tele2Drive-dados') : path.join(app.getPath('userData'), 'dados');
 fs.mkdirSync(dataDir, { recursive: true });
 const configFile = path.join(dataDir, 'config.json');
 const rclonePath = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'rclone.exe') : path.join(__dirname, 'vendor', 'rclone.exe');
@@ -108,7 +106,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1040, height: 700, minWidth: 760, minHeight: 540,
     backgroundColor: '#070b12',
-    title: 'Xerife TeleDisco',
+    title: 'Tele2Drive',
     icon: iconPath,
     autoHideMenuBar: true,
     show: !process.argv.includes('--oculto'),
@@ -117,8 +115,14 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
-  if (process.env.TELEDISCO_SHOT && !app.isPackaged) { // teste: salva print da janela e fecha
+  if (process.env.TELEDISCO_SHOT && !app.isPackaged) { // dev only: save a screenshot and exit
     win.webContents.on('did-finish-load', () => setTimeout(async () => {
+      if (process.env.TELEDISCO_SHOT_TAB) {
+        await win.webContents.executeJavaScript(
+          `(() => { const b = document.querySelector('.nav[data-tela="${process.env.TELEDISCO_SHOT_TAB}"]'); if (b) b.click(); })()`
+        ).catch(() => {});
+        await new Promise((r) => setTimeout(r, 700));
+      }
       fs.writeFileSync(process.env.TELEDISCO_SHOT, (await win.webContents.capturePage()).toPNG());
       quitting = true; app.exit(0);
     }, 2500));
@@ -128,19 +132,18 @@ function createWindow() {
     e.preventDefault();
     win.hide();
     if (!config.trayHintShown && tray) {
-      tray.displayBalloon({ title: 'Xerife TeleDisco', content: 'Still running here in the tray. The drive stays mounted.', iconType: 'info' });
+      tray.displayBalloon({ title: 'Tele2Drive', content: 'Still running here in the tray. The drive stays mounted.', iconType: 'info' });
       config.trayHintShown = true; saveConfig(config);
     }
-    if (!config.ytOpened) { config.ytOpened = true; saveConfig(config); shell.openExternal(YT_URL); }
   });
 }
 
 function updateTray(state) {
   if (!tray) return;
   const m = state && state.mounted;
-  tray.setToolTip(m ? `Xerife TeleDisco — drive ${m.letter}: mounted` : 'Xerife TeleDisco');
+  tray.setToolTip(m ? `Tele2Drive — drive ${m.letter}: mounted` : 'Tele2Drive');
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open Xerife TeleDisco', click: () => { win.show(); win.focus(); } },
+    { label: 'Open Tele2Drive', click: () => { win.show(); win.focus(); } },
     m ? { label: `Open drive ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
     m ? { label: 'Unmount', click: () => engine.unmount() } : { type: 'separator' },
     { type: 'separator' },
@@ -192,7 +195,7 @@ async function quitApp() {
 }
 
 app.whenReady().then(async () => {
-  app.setAppUserModelId('tech.xerife.teledisco');
+  app.setAppUserModelId('com.dimzfrantic.tele2drive');
   config = loadConfig();
   engine = new Engine({
     dataDir, rclonePath, config,
@@ -230,7 +233,7 @@ function traduz(e) {
     PHONE_CODE_INVALID: 'Wrong code.',
     PHONE_CODE_EXPIRED: 'The code expired. Request another one.',
     PASSWORD_HASH_INVALID: 'Wrong two-step verification password.',
-    API_ID_INVALID: 'This copy of TeleDisco has an invalid app key. Download the newest version.',
+    API_ID_INVALID: 'This Telegram app key is not valid. Check the api_id and api_hash in Options.',
     FLOOD_WAIT: 'Too many attempts. Wait a few minutes.',
     PHONE_NUMBER_BANNED: 'This number is banned by Telegram.',
   };
@@ -264,8 +267,9 @@ ipcMain.handle('sincronizar', wrap(() => { engine.sincronizar().catch((e) => sen
 ipcMain.handle('buscarMudancas', wrap(() => engine.buscarMudancas()));
 ipcMain.handle('reativarPasta', wrap((k) => engine.reativarPasta(k)));
 ipcMain.handle('sair', wrap(async () => { await engine.logout(); }));
-ipcMain.handle('abrirLink', wrap((which) => shell.openExternal(which === 'tg' ? 'https://t.me/xerifetech' : YT_URL)));
 ipcMain.handle('abrirDados', wrap(() => shell.openPath(dataDir)));
+ipcMain.handle('salvarChaveApi', wrap((id, hash) => engine.setApiKey(id, hash)));
+ipcMain.handle('limparChaveApi', wrap(() => engine.clearApiKey()));
 ipcMain.handle('opcoes', wrap(() => ({
   autoMount: config.autoMount !== false,
   autoStart: app.getLoginItemSettings().openAtLogin,
@@ -295,11 +299,11 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
   return true;
 }));
 ipcMain.handle('escolherPastaCache', wrap(async () => {
-  const r = await dialog.showOpenDialog(win, { title: 'TeleDisco cache folder', properties: ['openDirectory', 'createDirectory'], defaultPath: engine._pastaCache() });
+  const r = await dialog.showOpenDialog(win, { title: 'Tele2Drive cache folder', properties: ['openDirectory', 'createDirectory'], defaultPath: engine._pastaCache() });
   if (r.canceled || !r.filePaths[0]) return null;
   const p = r.filePaths[0];
-  if (engine.mounter.letter && p.toUpperCase().startsWith(engine.mounter.letter + ':')) throw new Error('The cache cannot live inside the TeleDisco drive itself.');
-  return path.join(p, 'TeleDisco-cache');
+  if (engine.mounter.letter && p.toUpperCase().startsWith(engine.mounter.letter + ':')) throw new Error('The cache cannot live inside the Tele2Drive drive itself.');
+  return path.join(p, 'Tele2Drive-cache');
 }));
 ipcMain.handle('cifraLigar', wrap((senha) => engine.ligarCifra(senha)));
 ipcMain.handle('cifraDesligar', wrap(() => engine.desligarCifra()));

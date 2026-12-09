@@ -74,6 +74,7 @@ class Engine {
       semRede: !!this._semRede,
       user: this.user,
       hasApi: !!this._api(),
+      apiKey: this.apiKeySource(),
       phone: this._phone || '',
       qr: this.qr,
       channel: this.config.channel ? { title: this.config.channel.title } : null,
@@ -198,6 +199,40 @@ class Engine {
     return lerChaveEmbutida();
   }
 
+  /** Which app key this install uses: one the user typed in, or the one embedded in the build. */
+  apiKeySource() {
+    if (this.config.apiId && this.config.apiHash) return { source: 'user', apiId: String(this.config.apiId) };
+    const k = lerChaveEmbutida();
+    return k ? { source: 'builtin', apiId: String(k.apiId) } : { source: 'none', apiId: null };
+  }
+
+  /**
+   * Saves a user-supplied Telegram app key. The existing session was created with the old
+   * key, so it is dropped: the next login uses the new one. Returns { apiId }.
+   */
+  async setApiKey(apiId, apiHash) {
+    const id = String(apiId || '').trim();
+    const hash = String(apiHash || '').trim().toLowerCase();
+    if (!/^\d{5,12}$/.test(id)) throw new Error('api_id must be 5 to 12 digits.');
+    if (!/^[0-9a-f]{32}$/.test(hash)) throw new Error('api_hash must be 32 hexadecimal characters (0-9, a-f).');
+    const mudou = String(this.config.apiId || '') !== id || String(this.config.apiHash || '') !== hash;
+    this.config.apiId = id;
+    this.config.apiHash = hash;
+    if (mudou && this.config.session) await this.logout();
+    else { this.saveConfig(this.config); this._emit(); }
+    return { apiId: id };
+  }
+
+  /** Goes back to the key embedded in this build (if any). Drops the session when it changes. */
+  async clearApiKey() {
+    if (!this.config.apiId && !this.config.apiHash) return true;
+    delete this.config.apiId;
+    delete this.config.apiHash;
+    if (this.config.session) await this.logout();
+    else { this.saveConfig(this.config); this._emit(); }
+    return true;
+  }
+
   // ---------- Login por QR Code ----------
   async startQr() {
     if (this._qrCancel) return; // já rodando
@@ -319,7 +354,7 @@ class Engine {
     const ch = await comTempo(this.tg.ensureChannel(this.config.channel), 60000);
     if (ch.created) this.log('Private channel created:', ch.title);
     else this.log('Using channel:', ch.title || this.config.channel?.title);
-    this.config.channel = { id: ch.id, hash: ch.hash, title: ch.title || this.config.channel?.title || 'Xerife TeleDisco' };
+    this.config.channel = { id: ch.id, hash: ch.hash, title: ch.title || this.config.channel?.title || 'Tele2Drive' };
     this.saveConfig(this.config);
     await this._loadIndex(ch.created);
     this._carregarChave();
@@ -553,7 +588,7 @@ class Engine {
       const pref = this.config.letter || 'T';
       if (!livres.includes(pref) && livres.length) { this.config.letter = livres.includes('T') ? 'T' : livres[livres.length - 1]; this.saveConfig(this.config); }
     }
-    const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: 'TeleDisco', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache' });
+    const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: 'Tele2Drive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache' });
     this.status = 'montado';
     if (r.mode === 'rclone' && this.config.miniaturas !== false) this.miniaturas.iniciar();
     this._limparDisco(r.mode === 'rclone' && this.config.modoEnvio === 'cache');

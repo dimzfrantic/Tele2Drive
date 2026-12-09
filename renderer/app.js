@@ -1,4 +1,4 @@
-// Xerife TeleDisco interface (no Node: only window.api via preload)
+// Tele2Drive interface (no Node: only window.api via preload)
 const $ = (id) => document.getElementById(id);
 const api = window.api;
 let estado = null;
@@ -68,7 +68,7 @@ function render(s) {
   // drive panel
   const m = s.mounted;
   $('disco').classList.toggle('montado', !!m);
-  $('discoTitulo').textContent = m ? `TeleDisco (${m.letter}:)` : 'TeleDisco';
+  $('discoTitulo').textContent = m ? `Tele2Drive (${m.letter}:)` : 'Tele2Drive';
   $('discoSub').textContent = m ? 'Mounted — open it in File Explorer like a normal drive' : (logado ? 'Ready to mount' : 'Disconnected');
   $('discoUso').textContent = `${fmt(s.stats.bytes)} used · unlimited space`;
   $('btMontar').classList.toggle('oculto', !!m);
@@ -95,6 +95,7 @@ function render(s) {
   $('infoPrevias').textContent = s.previas ? `In use: ${fmt(s.previas.bytes)} of ${fmt(s.previas.limite)} (${s.previas.arquivos.toLocaleString('en-US')} previews)` : (s.cachePreviasMB === 0 ? 'Off: nothing is stored on disk.' : '');
   $('infoPastaCache').textContent = s.pastaCache || '';
   renderCifra(s.cifra);
+  renderChave(s.apiKey);
 
   const at = $('atividade');
   if (!s.activity.length) at.innerHTML = '<p class="vazio">No transfers right now.</p>';
@@ -126,8 +127,6 @@ document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', asy
   if (estado) render(estado);
 }));
 
-$('lnkYt').onclick = (e) => { e.preventDefault(); api.abrirLink('yt'); };
-$('lnkTg').onclick = (e) => { e.preventDefault(); api.abrirLink('tg'); };
 function normalizaTelefone(p) {
   let s = String(p || '').trim();
   let d = s.replace(/[^0-9]/g, '');
@@ -207,6 +206,35 @@ $('btSalvarOpc').onclick = async () => {
   pastaCacheEscolhida = undefined;
   toast(r.remontar === 'feito' ? 'Options saved. The drive was remounted with the new mode.' : r.remontar === 'depois' ? 'Options saved. The new mode applies when the uploads finish and the drive is mounted again.' : 'Options saved.');
   carregarOpcoes();
+};
+
+// ---------- Telegram app key (api_id / api_hash) ----------
+function renderChave(k) {
+  if (!k) return;
+  $('chaveStatus').textContent = k.source === 'user' ? `Using your own key (api_id ${k.apiId}).`
+    : k.source === 'builtin' ? `Using the key built into this copy (api_id ${k.apiId}).`
+    : 'No app key yet: enter your own below to be able to sign in.';
+  $('chaveDetalhes').open = k.source !== 'builtin';
+  $('btLimparChave').disabled = k.source !== 'user';
+}
+const recarregarEstado = () => chamar(null, 'estado').then((x) => x && render(x));
+$('btSalvarChave').onclick = async () => {
+  const id = $('apiId').value.trim();
+  const hash = $('apiHash').value.trim();
+  if (!id || !hash) return toast('Fill in both api_id and api_hash.', true);
+  if (!confirm('Save this app key? If you are signed in, you will be signed out and will have to scan the QR code again.')) return;
+  if (await chamar($('btSalvarChave'), 'salvarChaveApi', id, hash)) {
+    $('apiId').value = ''; $('apiHash').value = '';
+    toast('App key saved.');
+    carregarOpcoes(); recarregarEstado();
+  }
+};
+$('btLimparChave').onclick = async () => {
+  if (!confirm('Go back to the key built into this copy? You will be signed out if you are logged in.')) return;
+  if (await chamar($('btLimparChave'), 'limparChaveApi')) {
+    toast('Back to the built-in key.');
+    carregarOpcoes(); recarregarEstado();
+  }
 };
 
 // ---------- optional encryption ----------

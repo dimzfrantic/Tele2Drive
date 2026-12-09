@@ -1,13 +1,15 @@
-# TeleDisco-EN — English build notes
+# Tele2Drive — English rebuild notes
 
-Fork of [XerifeTech-code/xerife-teledisco](https://github.com/XerifeTech-code/xerife-teledisco) v0.10.0,
-with the UI, log lines and error messages translated to English. Personal build, not the official release.
+Personal fork of [XerifeTech-code/xerife-teledisco](https://github.com/XerifeTech-code/xerife-teledisco)
+v0.10.0: translated to English, renamed to **Tele2Drive**, new theme/layout/icon, no YouTube links,
+and a built-in form for using your own Telegram app key.
 
-Upstream remote is kept as `upstream` (branch `upstream/main`) so updates can be rebased in.
+Upstream is kept as the `upstream` remote (branch `upstream/main`) so updates can be rebased in.
 
 ## Build
 
-Requires Node 20+ and Windows. Caches must live off the system drive on this machine (C: is nearly full):
+Requires Node 20+ and Windows. On this machine the caches must live off the system drive (C: is
+nearly full):
 
 ```bash
 export npm_config_cache="E:/Hermes/data/cache/npm"
@@ -15,59 +17,70 @@ export ELECTRON_CACHE="E:/Hermes/data/cache/electron"
 export electron_config_cache="E:/Hermes/data/cache/electron"
 export ELECTRON_BUILDER_CACHE="E:/Hermes/data/cache/electron-builder"
 npm install
-npx electron node_modules/electron/install.js   # if the electron binary is missing
+node node_modules/electron/install.js   # if the electron binary is missing
 npm test
 npx electron-builder --win nsis portable
 ```
 
 Artifacts land in `dist/`:
-- `Xerife-TeleDisco-0.10.0-setup.exe` (NSIS installer, also installs WinFsp)
-- `Xerife-TeleDisco-0.10.0-portable.exe`
+- `Tele2Drive-0.10.0-setup.exe` (NSIS installer, also installs WinFsp)
+- `Tele2Drive-0.10.0-portable.exe`
+
+Helpers:
+- `node build/verify-asar.js` — checks the packaged bundle (English UI, embedded key, categories)
+- `node build/check-wiring.js` — every element id used by the renderer exists in the HTML
+- `python3 build/gerar-icone-tele2drive.py` — regenerates `assets/icon.png` and `assets/icon.ico`
 
 ## App key (Telegram api_id / api_hash)
 
-`src/chave-api.dat` is gitignored and is **not** in upstream. It is written from `.apikey.txt`
-(two lines: api_id, api_hash) with:
+`src/chave-api.dat` is gitignored and is not in upstream. It is written from `.apikey.txt`
+(two lines: api_id, api_hash) with `node build/definir-chave.js <api_id> <api_hash>`.
 
-```bash
-node build/definir-chave.js <api_id> <api_hash>
-```
+Two ways to supply a key at runtime:
+1. Built-in key: `src/chave-api.dat`, baked into the build (what this build uses).
+2. User key: Options → *Telegram app key* → *Use my own api_id and api_hash*. Stored in
+   `config.json` with `apiHash` encrypted by Windows DPAPI; the hash is never shown again after
+   saving. Changing the key signs the user out, because the session belongs to the old api_id.
 
-Without it the app cannot sign in at all (it shows "This copy of TeleDisco is incomplete").
-The key belongs to this build's own Telegram app registration — never reuse another app's key.
+`engine._api()` prefers the user key and falls back to the built-in one.
 
 ## What changed vs upstream
 
-- `renderer/index.html`, `renderer/app.js`: all UI text English; `lang="en"`; `en-US` number/date
-  formatting; decimal separator is now `.` (was `,`).
-- `main.js`: tray menu, balloon, dialogs, and the error-code map (`traduz()`) in English.
-- `src/*.js`: log lines and thrown error messages in English.
-- `src/sync.js`: category folders renamed — `Fotos→Photos`, `Vídeos→Videos`, `Músicas→Music`,
-  `Documentos→Documents`, `Programas→Programs`, `Compactados→Archives`, `Outros→Other`.
-- `src/sync.js` + `src/engine.js`: `migrarCategorias()` renames existing index paths from the old
-  Portuguese folder names on startup. It is idempotent, index-only (no message is re-uploaded or
-  deleted), and skips user-created root folders — only `/Telegram/<chat>/<category>` is touched.
-- Phone login no longer assumes Brazil: the old code injected `+55` and validated DDD lengths.
-  Now it takes the digits as typed (with `+` or `00` accepted) and requires the country code.
-- `package.json`: English description/copyright, artifacts named `-setup` / `-portable`.
-- `build/installer.nsh`: `DetailPrint` lines in English.
-- Tests: assertions that matched Portuguese text updated; a migration + idempotency test added.
+- **English everywhere**: UI, log lines, error messages, installer `DetailPrint`, build metadata.
+- **Rename**: `productName`/`shortcutName` Tele2Drive, `appId` `com.dimzfrantic.tele2drive`,
+  portable data folder `Tele2Drive-dados`, cache folder `Tele2Drive-cache`, drive label and WebDAV
+  root name `Tele2Drive`, `deviceModel` shown in Telegram → Tele2Drive.
+- **Theme + layout**: Telegram-blue palette (`#2aabee` family) and a top navigation bar instead of
+  the left sidebar. Footer carries the credit.
+- **Icon**: generated from `build/gerar-icone-tele2drive.py` (drive body + upload badge, 16–256 px ICO).
+- **No YouTube**: the footer links, the `abrirLink` IPC channel and the "open YouTube when the
+  window is closed" behaviour are all gone.
+- **App key form**: see above.
+- **Category folders**: `Fotos→Photos`, `Vídeos→Videos`, `Músicas→Music`, `Documentos→Documents`,
+  `Programas→Programs`, `Compactados→Archives`, `Outros→Other`, plus an idempotent index-only
+  migration (`migrarCategorias`) that runs at startup.
+- **Phone login** no longer assumes Brazil: the old code injected `+55` and validated DDD lengths.
+- Tests updated for the new strings, plus a migration/idempotency test.
 
 ## Intentionally NOT changed
 
-- `productName` / `appId` / `shortcutName` stay `Xerife TeleDisco` / `tech.xerife.teledisco` —
-  changing them moves the userData folder and orphans existing settings and logins.
-- `CHANNEL_TITLE = 'Xerife TeleDisco'` and `CHANNEL_MARK = '#teledisco-v1'` stay as they are:
-  they are lookup keys for the private channel. Renaming them creates a second channel and the
-  existing index is never found.
-- The "Created by Xerife Tech" credit stays in the UI footer, per LICENCA.txt.
+- `CHANNEL_TITLE` is now `Tele2Drive` (the channel is created with this name at first login), but
+  `CHANNEL_MARK = '#teledisco-v1'` stays: it is the marker used to find the channel again. Changing
+  it makes the app create a second channel and ignore the existing one.
+- `app: 'xerife-teledisco'` inside the index JSON stays as-is: nothing reads it, and keeping it
+  keeps the index format identical to upstream.
+- The XOR key in `src/chave-api.js` stays as-is (it obfuscates the embedded key file).
+- "Based on Xerife TeleDisco" credit stays in the footer, per LICENCA.txt.
 
 ## Known limitations
 
 - WinFsp must be installed for the drive to accept files over 50 MB. The installer bundles
-  `vendor/winfsp.msi` and installs it; in dev mode the app offers an "Install WinFsp" button.
-  Without it the app falls back to `net use`, which needs an interactive credential prompt.
+  `vendor/winfsp.msi`; in dev mode the app offers an "Install WinFsp" button. Without it the app
+  falls back to `net use`, which needs an interactive credential prompt.
 - `test/test-drive.js` needs WinFsp installed; the other five suites run offline.
-- No code-signing certificate: Windows SmartScreen warns on first run.
+- No code-signing certificate: SmartScreen warns only for files that carry a Mark-of-the-Web, so a
+  locally built installer shows no warning — one copied from the internet will.
 - Vendor binaries (`vendor/rclone.exe` 1.76.0, `vendor/winfsp.msi` 2.2.26323) are gitignored and
   must be downloaded again on a fresh clone.
+- The embedded key stays extractable from the .exe (XOR obfuscation). If this build is ever shared,
+  build a variant without `src/chave-api.dat` so each user must enter their own key.

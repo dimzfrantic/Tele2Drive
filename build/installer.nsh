@@ -1,5 +1,5 @@
-﻿; Instala o WinFsp junto com o Xerife TeleDisco (necessário para a unidade sem limite de tamanho).
-; Só instala se ainda não existir. O Windows pede permissão de administrador para o WinFsp.
+﻿; Installs WinFsp together with Tele2Drive (required for the drive to accept files over 50 MB).
+; Only installs when missing. Windows asks for administrator permission for WinFsp.
 !macro customInstall
   IfFileExists "$PROGRAMFILES32\WinFsp\bin\winfsp-x64.dll" teledisco_winfsp_ok 0
   IfFileExists "$PROGRAMFILES64\WinFsp\bin\winfsp-x64.dll" teledisco_winfsp_ok 0

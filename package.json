@@ -1,7 +1,7 @@
 {
-  "name": "xerife-teledisco",
+  "name": "tele2drive",
   "version": "0.10.0",
-  "description": "Xerife TeleDisco - use Telegram as an unlimited drive on Windows",
+  "description": "Tele2Drive - use Telegram as an unlimited drive on Windows",
   "main": "main.js",
   "author": "Xerife Tech",
   "license": "MIT",
@@ -12,9 +12,9 @@
     "dist": "node build/limpar-dist.js && electron-builder --win nsis portable && node build/limpar-dist.js"
   },
   "build": {
-    "appId": "tech.xerife.teledisco",
-    "productName": "Xerife TeleDisco",
-    "copyright": "Created by Xerife Tech",
+    "appId": "com.dimzfrantic.tele2drive",
+    "productName": "Tele2Drive",
+    "copyright": "Modified by dimzfrantic - based on Xerife TeleDisco by Xerife Tech",
     "files": [
       "main.js",
       "preload.js",
@@ -52,11 +52,11 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Xerife TeleDisco",
-      "artifactName": "Xerife-TeleDisco-${version}-setup.${ext}"
+      "shortcutName": "Tele2Drive",
+      "artifactName": "Tele2Drive-${version}-setup.${ext}"
     },
     "portable": {
-      "artifactName": "Xerife-TeleDisco-${version}-portable.${ext}"
+      "artifactName": "Tele2Drive-${version}-portable.${ext}"
     }
   },
   "dependencies": {
