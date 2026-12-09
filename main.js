@@ -7,6 +7,7 @@ const { Engine } = require('./src/engine');
 const { validarChave } = require('./src/telegram');
 const { spawn } = require('child_process');
 const { winfspInstalled } = require('./src/mount');
+const atualizacao = require('./src/atualizacao');
 
 // The public build ships without an app key, so it keeps its own data folder: it can sit next
 // to the personal build without sharing settings, login or index. This must run BEFORE the
@@ -248,7 +249,7 @@ function traduz(e) {
   return m;
 }
 
-ipcMain.handle('estado', wrap(async () => ({ ...(await engine.state()), variante: VARIANTE || 'personal' })));
+ipcMain.handle('estado', wrap(async () => ({ ...(await engine.state()), variante: VARIANTE || 'personal', versao: app.getVersion() })));
 ipcMain.handle('enviarCodigo', wrap((phone) => engine.sendCode(phone)));
 ipcMain.handle('entrar', wrap((code) => engine.signIn(code)));
 ipcMain.handle('senha', wrap((pw) => engine.checkPassword(pw)));
@@ -318,3 +319,37 @@ ipcMain.handle('cifraLigar', wrap((senha) => engine.ligarCifra(senha)));
 ipcMain.handle('cifraDesligar', wrap(() => engine.desligarCifra()));
 ipcMain.handle('cifraDesbloquear', wrap((senha) => engine.desbloquearCifra(senha)));
 ipcMain.handle('cifraTrocar', wrap((atual, nova) => engine.trocarSenhaCifra(atual, nova)));
+
+// --- update check (logic lives in src/atualizacao.js) ----------------------------------------
+// Ask GitHub at most once a day; a failed attempt still counts as an attempt so a machine that is
+// offline or rate limited does not hammer the API.
+ipcMain.handle('verificarAtualizacao', wrap(async (forcar) => {
+  const atual = app.getVersion();
+  if (forcar || atualizacao.precisaChecar(config.atualizacao)) {
+    try {
+      const r = await atualizacao.buscarRelease();
+      config.atualizacao = { checadoEm: Date.now(), tag: r.tag, url: r.url };
+    } catch (e) {
+      registrar(`update check failed: ${e.message}`);
+      config.atualizacao = { ...(config.atualizacao || {}), checadoEm: Date.now() };
+    }
+    saveConfig(config);
+  }
+  const nova = atualizacao.avaliar({ atual, cache: config.atualizacao, ignorada: config.atualizacaoIgnorada });
+  return nova ? { disponivel: true, atual, ...nova } : { disponivel: false, atual };
+}));
+
+ipcMain.handle('ignorarAtualizacao', wrap(async (versao) => {
+  if (!atualizacao.parseVersao(versao)) throw new Error('Unknown version.');
+  config.atualizacaoIgnorada = String(versao);
+  saveConfig(config);
+  return true;
+}));
+
+ipcMain.handle('abrirAtualizacao', wrap(async () => {
+  const url = (config.atualizacao && config.atualizacao.url) || '';
+  // never open anything but this project's own release pages
+  if (!url.startsWith(`https://github.com/${atualizacao.REPO}/releases/`)) throw new Error('No release page to open yet.');
+  await shell.openExternal(url);
+  return true;
+}));

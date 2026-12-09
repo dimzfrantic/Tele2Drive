@@ -120,6 +120,33 @@ of the terms, `LICENCA.txt` is the original Portuguese text (authoritative). The
 `LEIA-ME.md` and the upstream screenshots in `docs/imagens/` were removed — they showed the old
 Portuguese sidebar UI.
 
+## Update notice
+
+`src/atualizacao.js` asks `api.github.com/repos/dimzfrantic/Tele2Drive/releases/latest` whether a
+newer release exists and the renderer shows a banner with a link to it. At most once a day
+(`config.atualizacao.checadoEm`); a failed attempt still counts as an attempt, so an offline or
+rate-limited machine does not hammer the API. "Skip this version" stores `config.atualizacaoIgnorada`
+and the banner stays away until something newer appears.
+
+It is deliberately **not** `electron-updater`:
+
+- the portable build has no install location, so it cannot update itself — a real auto-updater
+  would silently only ever work for the installer build;
+- the NSIS target here is `oneClick: false` + `allowToChangeInstallationDirectory: true`, which
+  electron-updater supports worst;
+- with no code-signing certificate an interrupted self-update is worse than no self-update: the
+  user is left with a half-written install and there is no telemetry to notice it.
+
+Consequences worth remembering: nothing downloads automatically, so a release only reaches people
+who click the banner. And a build from before this feature has no check at all — 0.10.0 users will
+never see a banner, they have to download once by hand.
+
+`abrirAtualizacao` refuses any URL that is not `https://github.com/<REPO>/releases/...`.
+
+Tests: `test/test-atualizacao.js` (comparison, cache interval, skip logic, fetch contract — offline)
+and `build/verify-update-banner.js` (real renderer in a hidden Electron window: banner hidden/shown,
+download click, skip click).
+
 ## Known limitations
 
 - WinFsp must be installed for the drive to accept files over 50 MB. The installer bundles

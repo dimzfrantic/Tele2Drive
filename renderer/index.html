@@ -23,6 +23,12 @@
 </header>
 
 <main>
+  <!-- Shown only when GitHub has a release newer than this build (checked once a day). -->
+  <div class="aviso atualizacao oculto" id="avisoAtualizacao">
+    <span id="txtAtualizacao"></span>
+    <button class="prim" id="btBaixarAtualizacao">Download</button>
+    <button class="sec" id="btIgnorarAtualizacao">Skip this version</button>
+  </div>
   <!-- Login: QR Code or phone -->
   <section id="telaLogin" class="tela oculto">
     <h1>Sign in to <span class="neon">Telegram</span></h1>
@@ -256,7 +262,7 @@
 
 <footer class="rodape">
   <span>Modified by <b>dimzfrantic</b> · Based on Xerife TeleDisco</span>
-  <span>v0.10.0</span>
+  <span id="versaoApp">v0.10.0</span>
 </footer>
 <script type="module" src="app.js"></script>
 </body>

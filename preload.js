@@ -37,5 +37,8 @@ contextBridge.exposeInMainWorld('api', {
   cifraDesligar: call('cifraDesligar'),
   cifraDesbloquear: call('cifraDesbloquear'),
   cifraTrocar: call('cifraTrocar'),
+  verificarAtualizacao: call('verificarAtualizacao'),
+  ignorarAtualizacao: call('ignorarAtualizacao'),
+  abrirAtualizacao: call('abrirAtualizacao'),
   aoMudarEstado: (fn) => ipcRenderer.on('estado', (_e, s) => fn(s)),
 });

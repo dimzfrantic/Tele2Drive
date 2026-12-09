@@ -80,6 +80,8 @@ your PC", click **More info › Run anyway** (the program has no paid code-signi
 - **Fast icons and thumbnails:** a load cache (size of your choice, from off up to 10 GB) plus
   background pre-loading of thumbnails for photos, videos, PDFs, documents and program icons.
 - **System tray:** closing the window does not unmount anything; the app keeps running quietly.
+- **Update notice:** once a day the app asks GitHub whether a newer release exists and shows a
+  banner with a link to it. Nothing is downloaded or installed automatically.
 - **Log file** (`registro.log` inside the data folder) for troubleshooting.
 
 ## How it works

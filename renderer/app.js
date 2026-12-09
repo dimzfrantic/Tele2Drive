@@ -38,6 +38,7 @@ function mostrar(id) {
 function render(s) {
   estado = s;
   const logado = s.status === 'conectado' || s.status === 'montado';
+  if (s.versao) $('versaoApp').textContent = 'v' + s.versao;
   // The header carries navigation only after sign-in. Before that the window has a single job —
   // take the app key (public build) or show the QR code — so Options and Log stay out of the way.
   document.querySelector('nav').classList.toggle('oculto', !logado);
@@ -428,5 +429,27 @@ $('btBuscar').onclick = async () => {
 api.aoMudarEstado(render);
 chamar(null, 'estado').then((s) => s && render(s));
 
+// --- newer version banner --------------------------------------------------------------------
+// The main process asks GitHub at most once a day and answers with { disponivel, versao, url }.
+// Nothing is downloaded automatically: the user gets a link to the release page.
+function mostrarAtualizacao(r) {
+  const caixa = $('avisoAtualizacao');
+  if (!caixa || !r || !r.disponivel) return;
+  caixa.dataset.versao = r.versao;
+  $('txtAtualizacao').textContent = `Version ${r.versao} is available — you have ${r.atual}.`;
+  caixa.classList.remove('oculto');
+}
+async function checarAtualizacao() {
+  mostrarAtualizacao(await chamar(null, 'verificarAtualizacao'));
+}
+$('btBaixarAtualizacao').onclick = () => chamar($('btBaixarAtualizacao'), 'abrirAtualizacao');
+$('btIgnorarAtualizacao').onclick = async () => {
+  const caixa = $('avisoAtualizacao');
+  const versao = caixa.dataset.versao;
+  caixa.classList.add('oculto');
+  if (versao) await chamar(null, 'ignorarAtualizacao', versao);
+};
+checarAtualizacao();
+
 // Used by build/verify-login-flow.js, which loads this page in a hidden window.
-export { render, salvarChave };
+export { render, salvarChave, checarAtualizacao };
