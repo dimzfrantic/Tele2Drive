@@ -28,7 +28,16 @@
     <h1>Sign in to <span class="neon">Telegram</span></h1>
     <p class="sub">After signing in everything is automatic: the private channel <b>Tele2Drive</b> is created in your account and the drive is mounted.</p>
     <div class="aviso beta">⚠️ <b>Beta version.</b> Tele2Drive is still being tested: only use it with files you have a copy of somewhere else. Don't put your only personal or important files here for now.</div>
-    <p class="erro-inline oculto" id="semChave">This copy has no Telegram app key. Enter your own api_id and api_hash in Options, or use a build that has one.</p>
+    <p class="erro-inline oculto" id="semChave">This copy has no Telegram app key yet. Enter your own api_id and api_hash below to be able to sign in.</p>
+    <div class="cartao oculto" id="passoChave">
+      <h2>Telegram app key</h2>
+      <p class="dica">Tele2Drive talks to Telegram with an app key registered at <b>my.telegram.org</b> → API development tools. Create one (free), then paste the two values here. They are stored on this computer only.</p>
+      <div class="linha">
+        <label>api_id<input id="apiIdLogin" inputmode="numeric" placeholder="1234567" autocomplete="off"></label>
+        <label>api_hash<input id="apiHashLogin" type="password" placeholder="32 hex characters" autocomplete="off"></label>
+      </div>
+      <div class="acoes"><button class="prim" id="btSalvarChaveLogin">Save key and continue</button></div>
+    </div>
     <div class="cartao oculto" id="passoReconectando">
       <h2>Signing in to your account...</h2>
       <p class="dica" id="dicaReconectando">Using your saved login. No need to scan again.</p>

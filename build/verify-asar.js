@@ -24,6 +24,7 @@ console.log('app key bundled  :', hasKey, pub ? '(must be false)' : '(must be tr
 console.log('html lang        :', (html.match(/<html lang="([^"]+)"/) || [])[1]);
 console.log('english heading  :', html.includes('Sign in to'));
 console.log('key form present :', html.includes('id="btSalvarChave"'));
+console.log('login key form   :', html.includes('id="btSalvarChaveLogin"'));
 console.log('app.js locales   :', [...new Set(app.match(/toLocaleString\('([\w-]+)'/g) || [])].join(' '));
 console.log('categories       :', (sync.match(/\['(Photos|Videos|Music|Documents|Programs|Archives)'/g) || []).join(' '));
 console.log('name / version   :', pkg.name, pkg.version);

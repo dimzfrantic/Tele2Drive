@@ -37,20 +37,29 @@ function mostrar(id) {
 function render(s) {
   estado = s;
   const logado = s.status === 'conectado' || s.status === 'montado';
-  document.querySelector('nav').classList.toggle('oculto', !logado);
+  // Nav is only meaningful once signed in. Exception: a build without an app key must still
+  // let the user reach Options, otherwise there is no way to enter a key.
+  document.querySelector('nav').classList.toggle('oculto', !logado && !!s.hasApi);
+  document.querySelectorAll('.nav').forEach((b) => {
+    const sempre = b.dataset.tela === 'opcoes' || b.dataset.tela === 'registro';
+    b.classList.toggle('oculto', !logado && !sempre);
+  });
   $('usuario').innerHTML = s.user ? `Signed in as<br><b></b>` : '';
   if (s.user) $('usuario').querySelector('b').textContent = s.user.name || s.user.phone;
 
   $('semChave').classList.toggle('oculto', !!s.hasApi);
   if (!logado) {
-    mostrar('telaLogin');
+    const foraDoLogin = telaAtual === 'opcoes' || telaAtual === 'registro';
+    mostrar(foraDoLogin ? { opcoes: 'telaOpcoes', registro: 'telaRegistro' }[telaAtual] : 'telaLogin');
+    const semChave = !s.hasApi;
+    $('passoChave').classList.toggle('oculto', !semChave);
     const reconectando = s.status === 'reconectando';
     $('passoReconectando').classList.toggle('oculto', !reconectando);
     $('dicaReconectando').textContent = s.semRede ? 'No internet, or Telegram did not answer. Retrying on its own... (your login is still saved)' : 'Using your saved login. No need to scan again.';
     const inicio = s.status === 'desconectado' || s.status === 'aguardando-qr';
-    $('abas').classList.toggle('oculto', !inicio);
-    $('passoQr').classList.toggle('oculto', !(inicio && aba === 'qr'));
-    $('passoTel').classList.toggle('oculto', !(inicio && aba === 'tel'));
+    $('abas').classList.toggle('oculto', !inicio || semChave);
+    $('passoQr').classList.toggle('oculto', semChave || !(inicio && aba === 'qr'));
+    $('passoTel').classList.toggle('oculto', semChave || !(inicio && aba === 'tel'));
     $('passoCod').classList.toggle('oculto', s.status !== 'aguardando-codigo');
     $('passoSenha').classList.toggle('oculto', s.status !== 'aguardando-senha');
     document.querySelectorAll('.aba').forEach((x) => x.classList.toggle('ativo', x.dataset.aba === aba));
@@ -221,17 +230,20 @@ function renderChave(k) {
   $('btLimparChave').disabled = k.source !== 'user';
 }
 const recarregarEstado = () => chamar(null, 'estado').then((x) => x && render(x));
-$('btSalvarChave').onclick = async () => {
-  const id = $('apiId').value.trim();
-  const hash = $('apiHash').value.trim();
+async function salvarChave(idEl, hashEl, botao) {
+  const id = $(idEl).value.trim();
+  const hash = $(hashEl).value.trim();
   if (!id || !hash) return toast('Fill in both api_id and api_hash.', true);
   if (!confirm('Save this app key? If you are signed in, you will be signed out and will have to scan the QR code again.')) return;
-  if (await chamar($('btSalvarChave'), 'salvarChaveApi', id, hash)) {
-    $('apiId').value = ''; $('apiHash').value = '';
+  if (await chamar(botao, 'salvarChaveApi', id, hash)) {
+    $(idEl).value = ''; $(hashEl).value = '';
     toast('App key saved.');
+    telaAtual = 'unidade';           // back to the drive screen, which now offers the QR code
     carregarOpcoes(); recarregarEstado();
   }
-};
+}
+$('btSalvarChave').onclick = () => salvarChave('apiId', 'apiHash', $('btSalvarChave'));
+$('btSalvarChaveLogin').onclick = () => salvarChave('apiIdLogin', 'apiHashLogin', $('btSalvarChaveLogin'));
 $('btLimparChave').onclick = async () => {
   if (!confirm('Go back to the key built into this copy? You will be signed out if you are logged in.')) return;
   if (await chamar($('btLimparChave'), 'limparChaveApi')) {

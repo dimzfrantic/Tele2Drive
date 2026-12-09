@@ -7,12 +7,13 @@ const { Engine } = require('./src/engine');
 const { spawn } = require('child_process');
 const { winfspInstalled } = require('./src/mount');
 
-if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
-
 // The public build ships without an app key, so it keeps its own data folder: it can sit next
-// to the personal build without sharing settings, login or index.
+// to the personal build without sharing settings, login or index. This must run BEFORE the
+// single-instance lock, because that lock is keyed on the userData path.
 const VARIANTE = require('./package.json').variant;
 if (VARIANTE === 'public') app.setPath('userData', app.getPath('userData') + '-public');
+
+if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
 // Versão portátil: guarda tudo ao lado do .exe
 const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
