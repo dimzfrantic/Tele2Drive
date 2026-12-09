@@ -206,7 +206,12 @@ class Pastas {
     // cujo canal foi apagado ficaria na lista para sempre.
     for (const [chave, e] of Object.entries(this.mapa())) {
       if (vistos.has(String(e.ref.id))) continue;
-      if (await this.tg.canalExiste(e.ref)) continue;
+      if (await this.tg.canalExiste(e.ref)) {
+        // Reachable but not listed: keep it, but say so — this is what a "still in the list"
+        // entry looks like when the channel is hidden from the dialog list.
+        this.log(`Folder "${e.title}" is not in the channel list but the channel still answers; keeping it.`);
+        continue;
+      }
       if (this.index.get(e.path)) this.index.remove(e.path);
       delete this.mapa()[chave];
       this.index.changed();
@@ -287,6 +292,21 @@ class Pastas {
   }
 
   /** Traz de volta uma pasta que foi tirada da unidade. */
+  /**
+   * Drops the entry from the folder list without touching Telegram. Used when the channel is
+   * gone (or unreachable) and the entry would otherwise sit in the list forever.
+   */
+  esquecer(chave) {
+    const m = this.mapa();
+    const e = m[chave];
+    if (!e) throw new Error('Folder not found.');
+    if (this.index.get(e.path)) this.index.remove(e.path);
+    delete m[chave];
+    this.index.changed();
+    this.log(`Folder "${e.title}" removed from the folder list by hand.`);
+    return { path: e.path, title: e.title };
+  }
+
   reativar(chave) {
     const e = this.mapa()[chave];
     if (!e) throw new Error('Folder not found.');

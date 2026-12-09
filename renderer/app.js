@@ -334,6 +334,15 @@ function desenharPastas(lista) {
       b.onclick = async () => { if (await chamar(b, 'reativarPasta', p.chave)) toast('Folder back in the drive. The files show up as they load.'); };
       row.appendChild(b);
     }
+    if (p.off || p.apagado) {
+      const f = document.createElement('button');
+      f.className = 'sec'; f.textContent = 'Remove from list';
+      f.onclick = async () => {
+        if (!confirm(`Remove "${p.path.slice(1)}" from this list? The Telegram channel is not touched: if it still exists with files, they stay there.`)) return;
+        if (await chamar(f, 'esquecerPasta', p.chave)) toast('Removed from the list.');
+      };
+      row.appendChild(f);
+    }
     el.appendChild(row);
   }
 }

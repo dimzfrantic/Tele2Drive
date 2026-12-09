@@ -272,6 +272,7 @@ ipcMain.handle('salvarSync', wrap((o) => engine.salvarSync(o)));
 ipcMain.handle('sincronizar', wrap(() => { engine.sincronizar().catch((e) => send('erro', traduz(e))); return true; }));
 ipcMain.handle('buscarMudancas', wrap(() => engine.buscarMudancas()));
 ipcMain.handle('reativarPasta', wrap((k) => engine.reativarPasta(k)));
+ipcMain.handle('esquecerPasta', wrap((k) => engine.esquecerPasta(k)));
 ipcMain.handle('sair', wrap(async () => { await engine.logout(); }));
 ipcMain.handle('abrirDados', wrap(() => shell.openPath(dataDir)));
 ipcMain.handle('salvarChaveApi', wrap((id, hash) => engine.setApiKey(id, hash)));

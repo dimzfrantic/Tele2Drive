@@ -148,6 +148,18 @@ function req(port, method, p, body, headers = {}) {
   assert.ok(!pa.lista().some((x) => x.path === '/Extra'), 'canal apagado tira a pasta da lista mesmo com ela fora da unidade');
   console.log('OK: pasta fora da unidade cujo canal foi apagado sai da lista');
 
+  // 8c) "Remove from list": tira a entrada sem tocar no canal
+  const alvo = tg.novoCanal('Descartavel');
+  tg.postar(alvo, 'x.txt', Buffer.from('X'));
+  await pa.detectar(); await pa.importar();
+  const chaveAlvo = pa.lista().find((x) => x.path === '/Descartavel').chave;
+  const msgsAntes = tg.canais.get(String(alvo.id)).msgs.size;
+  await req(port, 'DELETE', '/Descartavel');
+  pa.esquecer(chaveAlvo);
+  assert.ok(!pa.lista().some((x) => x.path === '/Descartavel'), 'entrada sai da lista');
+  assert.strictEqual(tg.canais.get(String(alvo.id)).msgs.size, msgsAntes, 'mensagens do canal intactas');
+  console.log('OK: remover da lista não toca no canal');
+
   // 9) outro computador: as pastas vão junto na mesclagem
   const base = { rev: 1, nodes: [], meta: {} };
   const local = index.toJSON();

@@ -551,6 +551,12 @@ class Engine {
     });
   }
 
+  esquecerPasta(chave) {
+    const r = this.pastas.esquecer(chave);
+    this._emit();
+    return this._syncInfo();
+  }
+
   reativarPasta(chave) {
     const e = this.pastas.reativar(chave);
     this.log(`Folder ${e.path} back in the drive (channel "${e.title}").`);
