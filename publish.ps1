@@ -2,9 +2,16 @@
 # Releases page (fixed file names, so releases/latest/download always points at the newest version).
 #
 # Usage:
-#   .\publish.ps1                          # create/refresh a PRIVATE repo, push source only
-#   .\publish.ps1 -Visibility public       # same, but the repo is public
+#   .\publish.ps1                          # push source, PRIVATE repo, transport auto-detected
+#   .\publish.ps1 -Transport ssh           # force SSH (git@github.com), no gh CLI needed
+#   .\publish.ps1 -Visibility public       # same, but a public repo (gh transport only)
 #   .\publish.ps1 -Release                 # also upload the PUBLIC build to a v<version> release
+#
+# Transports:
+#   gh  - needs "gh auth login". Can create the repo, set topics and upload releases.
+#   ssh - needs a key registered on GitHub. Can only PUSH: the repository has to exist already
+#         (create it empty on github.com, no README, no .gitignore), and -Release is not possible
+#         because GitHub exposes no release API over the git protocol.
 #
 # Safety rules baked in:
 #   * refuses to continue if a sensitive file is tracked by git (app key, login data, logs, builds);
@@ -13,47 +20,96 @@
 param(
   [string]$Repo = 'tele2drive',
   [ValidateSet('private', 'public')][string]$Visibility = 'private',
+  [ValidateSet('auto', 'gh', 'ssh')][string]$Transport = 'auto',
   [switch]$Release
 )
 
-$ErrorActionPreference = 'Continue'   # gh writes warnings to stderr; PowerShell 5.1 would call that an error
+$ErrorActionPreference = 'Continue'   # native tools write warnings to stderr; PS 5.1 would call that an error
 Set-Location $PSScriptRoot
+
+$sensivel = 'chave-api\.dat$|\.apikey\.txt$|(^|/)dados/|config\.json$|registro\.log$|^dist/|^dist-public/'
 
 $pkg    = Get-Content package.json -Raw -Encoding UTF8 | ConvertFrom-Json
 $versao = $pkg.version
 "Tele2Drive $versao | repo $Repo | visibility $Visibility | release: $($Release.IsPresent)"
 
 # --- 1. nothing sensitive may be tracked ------------------------------------------------------
-$proibidos = git ls-files | Select-String -Pattern 'chave-api\.dat$|\.apikey\.txt$|(^|/)dados/|config\.json$|registro\.log$|^dist/|^dist-public/'
-if ($proibidos) {
-  "STOPPED: sensitive file(s) tracked by git:`n$proibidos"
-  exit 1
+$proibidos = git ls-files | Select-String -Pattern $sensivel
+if ($proibidos) { "STOPPED: sensitive file(s) tracked by git:`n$proibidos"; exit 1 }
+
+# --- 2. pick a transport and find out who we are ----------------------------------------------
+function Get-NativeOutput([string[]]$cmd) {
+  $f = [IO.Path]::GetTempFileName()
+  & $cmd[0] $cmd[1..($cmd.Length - 1)] *> $f
+  $text = Get-Content $f -Raw
+  Remove-Item $f -Force -ErrorAction SilentlyContinue
+  return "$text"
 }
 
-# --- 2. GitHub CLI must be authenticated ------------------------------------------------------
-gh auth status 2>$null | Out-Null
-if ($LASTEXITCODE -ne 0) { 'STOPPED: run "gh auth login" first (GitHub CLI is not authenticated).'; exit 1 }
-$login = gh api user --jq .login
-$id    = gh api user --jq .id
-"Account: $login"
+if ($Transport -eq 'auto') {
+  gh auth status 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) { $Transport = 'gh' }
+  elseif ((Get-NativeOutput @('ssh', '-o', 'BatchMode=yes', '-T', 'git@github.com')) -match 'Hi ([^!]+)!') { $Transport = 'ssh' }
+  else { 'STOPPED: neither "gh auth login" nor an SSH key registered on GitHub. Do one of them first.'; exit 1 }
+}
+"Transport: $Transport"
+
+if ($Transport -eq 'gh') {
+  gh auth status 2>$null | Out-Null
+  if ($LASTEXITCODE -ne 0) { 'STOPPED: run "gh auth login" first.'; exit 1 }
+  $login = gh api user --jq .login
+  $id    = gh api user --jq .id
+} else {
+  $out = Get-NativeOutput @('ssh', '-o', 'BatchMode=yes', '-T', 'git@github.com')
+  if ($out -match 'Hi ([^!]+)!') { $login = $Matches[1] }
+  else { "STOPPED: SSH authentication failed:`n$out"; exit 1 }
+  $id = $login
+}
+if (-not $login) { 'STOPPED: could not determine the GitHub account.'; exit 1 }
+$full = "$login/$Repo"
+"Account: $login  ($full)"
 
 # --- 3. commit whatever is pending ------------------------------------------------------------
 if (-not (Test-Path '.git')) { git init -b main | Out-Null }
-git config user.name  $login
-git config user.email "$id+$login@users.noreply.github.com"
+# keep whatever identity the repo already has; only fill in what is missing
+if (-not (git config user.name))  { git config user.name  $login }
+if (-not (git config user.email)) { git config user.email "$id+$login@users.noreply.github.com" }
 git add -A
-$proibidos = git diff --cached --name-only | Select-String -Pattern 'chave-api\.dat$|\.apikey\.txt$|(^|/)dados/|config\.json$|registro\.log$|^dist/|^dist-public/'
+$proibidos = git diff --cached --name-only | Select-String -Pattern $sensivel
 if ($proibidos) { "STOPPED: sensitive file(s) staged:`n$proibidos"; exit 1 }
 git diff --cached --quiet
 if ($LASTEXITCODE -ne 0) { git commit -q -m "Tele2Drive $versao" }
 
-# --- 4. create the repo if needed and push ----------------------------------------------------
-$full = "$login/$Repo"
-gh repo view $full --json name 2>$null | Out-Null
-if ($LASTEXITCODE -ne 0) {
-  gh repo create $full "--$Visibility" --source . --remote origin --description $pkg.description
-} elseif (-not (git remote | Select-String '^origin$')) {
-  git remote add origin "https://github.com/$full.git"
+# --- 4. point origin at the right URL and push ------------------------------------------------
+if ($Transport -eq 'ssh') {
+  $url = "git@github.com:$full.git"
+  if (git remote | Select-String '^origin$') { git remote set-url origin $url } else { git remote add origin $url }
+
+  # SSH cannot create repositories: check whether it exists (an empty repo answers with no refs)
+  $probe = Get-NativeOutput @('git', 'ls-remote', '--heads', $url)
+  if ($probe -match 'Repository not found|Could not read from remote') {
+    "STOPPED: $full does not exist yet (or the key has no access)."
+    "Create it empty at https://github.com/new - name: $Repo, visibility: $Visibility,"
+    "no README, no .gitignore, no license - then run this script again."
+    exit 2
+  }
+  git push -u origin main
+  if ($LASTEXITCODE -ne 0) { 'STOPPED: git push failed (see the message above).'; exit 1 }
+  "PUSHED: https://github.com/$full"
+  if ($Release) {
+    'NOTE: -Release needs the gh transport (topics/releases are API-only). Nothing was uploaded.'
+    '      Run: winget install --id GitHub.cli -e --scope user ; gh auth login ; .\publish.ps1 -Release'
+  }
+  exit 0
+}
+
+if (-not (git remote | Select-String '^origin$')) {
+  gh repo view $full --json name 2>$null | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    gh repo create $full "--$Visibility" --source . --remote origin --description $pkg.description
+  } else {
+    git remote add origin "https://github.com/$full.git"
+  }
 }
 git push -u origin main
 if ($LASTEXITCODE -ne 0) { 'STOPPED: git push failed (see the message above).'; exit 1 }
@@ -93,13 +149,13 @@ This is an unofficial English fork of [Xerife TeleDisco](https://github.com/Xeri
 by Xerife Tech. All credit for the original program goes to Xerife Tech.
 
 **Downloads:**
-- **Tele2Drive-Public-Setup.exe** — installs with a shortcut, starts with Windows and installs WinFsp.
-- **Tele2Drive-Public-Portable.exe** — runs without installing; keeps data in ``Tele2Drive-dados`` next to the .exe.
+- **Tele2Drive-Public-Setup.exe** - installs with a shortcut, starts with Windows and installs WinFsp.
+- **Tele2Drive-Public-Portable.exe** - runs without installing; keeps data in ``Tele2Drive-dados`` next to the .exe.
 
 These builds ship **without a Telegram app key**: on first run paste your own ``api_id``/``api_hash``
 from [my.telegram.org](https://my.telegram.org) (*API development tools*).
 
-Windows 10 and 11 (64-bit). If Windows shows "Windows protected your PC", click **More info › Run anyway**
+Windows 10 and 11 (64-bit). If Windows shows "Windows protected your PC", click **More info - Run anyway**
 (the program has no paid code-signing certificate).
 "@
   $nf = Join-Path $tmp 'notas.md'
