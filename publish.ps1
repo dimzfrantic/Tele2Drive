@@ -18,7 +18,7 @@
 #   * -Release only ever uploads artifacts from dist-public\ (the build WITHOUT the app key).
 #     The personal build in dist\ carries the embedded api_id/api_hash and must never be published.
 param(
-  [string]$Repo = 'tele2drive',
+  [string]$Repo = 'Tele2Drive-Private',
   [ValidateSet('private', 'public')][string]$Visibility = 'private',
   [ValidateSet('auto', 'gh', 'ssh')][string]$Transport = 'auto',
   [switch]$Release
