@@ -15,6 +15,10 @@ const hasKey = files.some((f) => /chave-api\.dat$/.test(f));
 const html = get('/renderer/index.html');
 const app = get('/renderer/app.js');
 const sync = get('/src/sync.js');
+const webdav = get('/src/webdav.js');
+const mount = get('/src/mount.js');
+console.log('upload self-heal :', webdav.includes('Created missing folder for upload'));
+console.log('rclone temp-dir  :', mount.includes('--temp-dir='));
 const pkg = JSON.parse(get('/package.json'));
 
 console.log('build            :', pub ? 'public' : 'personal');

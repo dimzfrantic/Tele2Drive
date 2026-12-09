@@ -47,6 +47,18 @@ for (const nome of nomes) {
   alvos.push(p);
 }
 
+// A portable build self-extracts into %TEMP%\<random> and only removes that folder on a clean
+// exit; a killed run leaves ~450 MB behind. Identify ours by the vendor bundle it ships
+// (winfsp.msi) rather than guessing at the random name.
+for (const nome of nomes) {
+  if (!/^[A-Za-z0-9]{20,40}$/.test(nome)) continue;
+  const p = path.join(tmp, nome);
+  if (alvos.includes(p)) continue;
+  try { if (!fs.lstatSync(p).isDirectory()) continue; } catch { continue; }
+  if (!fs.existsSync(path.join(p, 'resources', 'vendor', 'winfsp.msi'))) continue;
+  alvos.push(p);
+}
+
 if (all) alvos.push(path.join(root, 'dist', 'win-unpacked'));
 
 for (const p of alvos) {
