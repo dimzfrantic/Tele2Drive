@@ -21,6 +21,7 @@ const pastas = get('/src/pastas.js');
 console.log('upload self-heal :', webdav.includes('Created missing folder for upload'));
 console.log('rclone temp-dir  :', mount.includes('--temp-dir='));
 console.log('folder list fix  :', pastas.includes('removed from the folder list'));
+console.log('remove from list :', pastas.includes('esquecer(') && get('/main.js').includes('esquecerPasta'));
 const pkg = JSON.parse(get('/package.json'));
 
 console.log('build            :', pub ? 'public' : 'personal');
