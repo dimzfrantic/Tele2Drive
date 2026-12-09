@@ -248,9 +248,3 @@ English fork and rebrand: **dimzfrantic**.
 Built with [Electron](https://www.electronjs.org/), [GramJS](https://github.com/gram-js/gramjs)
 (MIT), [rclone](https://rclone.org/) (MIT) and [WinFsp](https://winfsp.dev/) (GPLv3 with FLOSS
 exception; see `vendor/LICENSE-winfsp.txt`).
-
-## Screenshots
-
-The screenshots from the original project are not included here: they show the old Portuguese UI
-with the left sidebar. Tele2Drive has an English UI with a top navigation bar, so new screenshots
-still have to be taken.
