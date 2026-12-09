@@ -17,8 +17,10 @@ const app = get('/renderer/app.js');
 const sync = get('/src/sync.js');
 const webdav = get('/src/webdav.js');
 const mount = get('/src/mount.js');
+const pastas = get('/src/pastas.js');
 console.log('upload self-heal :', webdav.includes('Created missing folder for upload'));
 console.log('rclone temp-dir  :', mount.includes('--temp-dir='));
+console.log('folder list fix  :', pastas.includes('removed from the folder list'));
 const pkg = JSON.parse(get('/package.json'));
 
 console.log('build            :', pub ? 'public' : 'personal');
