@@ -22,6 +22,9 @@ console.log('upload self-heal :', webdav.includes('Created missing folder for up
 console.log('rclone temp-dir  :', mount.includes('--temp-dir='));
 console.log('folder list fix  :', pastas.includes('removed from the folder list'));
 console.log('remove from list :', pastas.includes('esquecer(') && get('/main.js').includes('esquecerPasta'));
+const appjs = get('/renderer/app.js'), htmlTela = get('/renderer/index.html');
+console.log('first-run key UI :', appjs.includes('modo-chave') && htmlTela.includes('Change app key'));
+console.log('key check wired  :', get('/main.js').includes('validarChaveApi') && appjs.includes('validarChaveApi'));
 const pkg = JSON.parse(get('/package.json'));
 
 console.log('build            :', pub ? 'public' : 'personal');

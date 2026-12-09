@@ -692,4 +692,35 @@ function infoMidia(msg) {
   return { name, size: Number(doc.size), mime };
 }
 
-module.exports = { regiaoIconesPE, infoMidia, TelegramStorage, CHANNEL_TITLE, INDEX_FILE_NAME };
+/**
+ * Checks an app key against Telegram before it gets saved: connects with an empty session and asks
+ * for the server config. A bad api_id/api_hash is refused on that first call, so a typo is caught
+ * right there instead of leaving the user in front of a QR code that never loads.
+ */
+async function validarChave(apiId, apiHash) {
+  const id = Number(String(apiId || '').trim());
+  const hash = String(apiHash || '').trim().toLowerCase();
+  if (!Number.isInteger(id) || id <= 0) throw new Error('api_id must be a number.');
+  if (!/^[0-9a-f]{32}$/.test(hash)) throw new Error('api_hash must be 32 hexadecimal characters (0-9, a-f).');
+  const c = new TelegramClient(new StringSession(''), id, hash, {
+    connectionRetries: 1, autoReconnect: false, deviceModel: 'Tele2Drive', appVersion: '0.10.0', systemVersion: 'Windows',
+  });
+  c.setLogLevel('error');
+  try {
+    await c.connect();
+    // auth.exportLoginToken is the one cheap call that really checks the pair: it is what the QR
+    // login uses, needs no phone number, and Telegram answers API_ID_INVALID for a wrong key.
+    // (help.getConfig and users.getFullUser accept any api_id, so they are useless for this.)
+    await c.invoke(new Api.auth.ExportLoginToken({ apiId: id, apiHash: hash, exceptIds: [] }));
+    return true;
+  } catch (e) {
+    const m = String((e && (e.errorMessage || e.message)) || e);
+    if (/API_ID/i.test(m)) throw new Error('Telegram refused this app key (API_ID_INVALID). Check api_id and api_hash at my.telegram.org.');
+    if (/FLOOD/i.test(m)) throw new Error('Telegram asked to wait a bit. Try again in a few minutes.');
+    throw new Error('Could not reach Telegram to check the key: ' + m);
+  } finally {
+    try { await c.disconnect(); } catch (e) { /* nothing to do */ }
+  }
+}
+
+module.exports = { regiaoIconesPE, infoMidia, TelegramStorage, validarChave, CHANNEL_TITLE, INDEX_FILE_NAME };

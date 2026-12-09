@@ -36,7 +36,8 @@
         <label>api_id<input id="apiIdLogin" inputmode="numeric" placeholder="1234567" autocomplete="off"></label>
         <label>api_hash<input id="apiHashLogin" type="password" placeholder="32 hex characters" autocomplete="off"></label>
       </div>
-      <div class="acoes"><button class="prim" id="btSalvarChaveLogin">Save key and continue</button></div>
+      <p class="erro-inline oculto" id="erroChave"></p>
+      <div class="acoes"><button class="prim" id="btSalvarChaveLogin">Save and continue</button><button class="sec oculto" id="btCancelarChave">Back to sign in</button></div>
     </div>
     <div class="cartao oculto" id="passoReconectando">
       <h2>Signing in to your account...</h2>
@@ -74,6 +75,7 @@
       <label>Telegram cloud password<input id="senha" type="password" autocomplete="off"></label>
       <div class="acoes"><button class="prim" id="btSenha">Confirm</button></div>
     </div>
+    <div class="acoes oculto" id="linhaTrocarChave"><button class="sec" id="btTrocarChave">Change app key</button></div>
   </section>
 
   <!-- Panel -->

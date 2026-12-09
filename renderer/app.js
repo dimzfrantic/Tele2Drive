@@ -5,6 +5,7 @@ let estado = null;
 let telaAtual = 'unidade';
 let aba = 'qr';
 let qrPedido = false;
+let editandoChave = false;   // public build: user asked to change the key from the login screen
 
 const fmt = (b) => {
   if (!b) return '0 B';
@@ -37,36 +38,40 @@ function mostrar(id) {
 function render(s) {
   estado = s;
   const logado = s.status === 'conectado' || s.status === 'montado';
-  // Nav is only meaningful once signed in. Exception: a build without an app key must still
-  // let the user reach Options, otherwise there is no way to enter a key.
-  document.querySelector('nav').classList.toggle('oculto', !logado && !!s.hasApi);
-  document.querySelectorAll('.nav').forEach((b) => {
-    const sempre = b.dataset.tela === 'opcoes' || b.dataset.tela === 'registro';
-    b.classList.toggle('oculto', !logado && !sempre);
-  });
+  // The header carries navigation only after sign-in. Before that the window has a single job —
+  // take the app key (public build) or show the QR code — so Options and Log stay out of the way.
+  document.querySelector('nav').classList.toggle('oculto', !logado);
+  document.querySelectorAll('.nav').forEach((b) => b.classList.remove('oculto'));
   $('usuario').innerHTML = s.user ? `Signed in as<br><b></b>` : '';
   if (s.user) $('usuario').querySelector('b').textContent = s.user.name || s.user.phone;
 
-  $('semChave').classList.toggle('oculto', !!s.hasApi);
+  const semChave = !s.hasApi;
+  const publico = s.variante === 'public';
+  // The key form owns the screen when there is no key yet (first run of the public build) or when
+  // the user asked to change it from the login screen.
+  const formChave = semChave || editandoChave;
+  $('semChave').classList.toggle('oculto', !semChave);
+  $('telaLogin').classList.toggle('modo-chave', semChave);
   if (!logado) {
-    const foraDoLogin = telaAtual === 'opcoes' || telaAtual === 'registro';
-    mostrar(foraDoLogin ? { opcoes: 'telaOpcoes', registro: 'telaRegistro' }[telaAtual] : 'telaLogin');
-    const semChave = !s.hasApi;
-    $('passoChave').classList.toggle('oculto', !semChave);
+    telaAtual = 'unidade';   // nav is hidden while signed out: never leave a dead screen open
+    mostrar('telaLogin');
+    $('passoChave').classList.toggle('oculto', !formChave);
+    $('btCancelarChave').classList.toggle('oculto', !editandoChave);
+    $('linhaTrocarChave').classList.toggle('oculto', !(publico && !formChave));
     const reconectando = s.status === 'reconectando';
     $('passoReconectando').classList.toggle('oculto', !reconectando);
     $('dicaReconectando').textContent = s.semRede ? 'No internet, or Telegram did not answer. Retrying on its own... (your login is still saved)' : 'Using your saved login. No need to scan again.';
     const inicio = s.status === 'desconectado' || s.status === 'aguardando-qr';
-    $('abas').classList.toggle('oculto', !inicio || semChave);
-    $('passoQr').classList.toggle('oculto', semChave || !(inicio && aba === 'qr'));
-    $('passoTel').classList.toggle('oculto', semChave || !(inicio && aba === 'tel'));
+    $('abas').classList.toggle('oculto', !inicio || formChave);
+    $('passoQr').classList.toggle('oculto', formChave || !(inicio && aba === 'qr'));
+    $('passoTel').classList.toggle('oculto', formChave || !(inicio && aba === 'tel'));
     $('passoCod').classList.toggle('oculto', s.status !== 'aguardando-codigo');
     $('passoSenha').classList.toggle('oculto', s.status !== 'aguardando-senha');
     document.querySelectorAll('.aba').forEach((x) => x.classList.toggle('ativo', x.dataset.aba === aba));
     if (s.qr) { $('qrImg').src = s.qr.dataUrl; $('qrCarregando').classList.add('oculto'); }
     else { $('qrImg').removeAttribute('src'); $('qrCarregando').classList.remove('oculto'); }
     // QR Code starts by itself, no clicking needed
-    if (s.hasApi && aba === 'qr' && s.status === 'desconectado' && !qrPedido) { qrPedido = true; api.qrIniciar(); }
+    if (s.hasApi && !formChave && aba === 'qr' && s.status === 'desconectado' && !qrPedido) { qrPedido = true; api.qrIniciar(); }
     if (s.status === 'aguardando-qr') qrPedido = true;
   } else {
     qrPedido = false;
@@ -230,20 +235,43 @@ function renderChave(k) {
   $('btLimparChave').disabled = k.source !== 'user';
 }
 const recarregarEstado = () => chamar(null, 'estado').then((x) => x && render(x));
-async function salvarChave(idEl, hashEl, botao) {
+async function salvarChave(idEl, hashEl, botao, primeiraVez) {
   const id = $(idEl).value.trim();
   const hash = $(hashEl).value.trim();
   if (!id || !hash) return toast('Fill in both api_id and api_hash.', true);
-  if (!confirm('Save this app key? If you are signed in, you will be signed out and will have to scan the QR code again.')) return;
-  if (await chamar(botao, 'salvarChaveApi', id, hash)) {
-    $(idEl).value = ''; $(hashEl).value = '';
-    toast('App key saved.');
-    telaAtual = 'unidade';           // back to the drive screen, which now offers the QR code
-    carregarOpcoes(); recarregarEstado();
+  if (!primeiraVez && !confirm('Save this app key? If you are signed in, you will be signed out and will have to scan the QR code again.')) return;
+  const cartao = $(idEl).closest('.cartao');
+  const erroEl = cartao && cartao.querySelector('.erro-inline');
+  if (erroEl) erroEl.classList.add('oculto');
+  const rotulo = botao && botao.textContent;
+  if (primeiraVez && botao) { botao.disabled = true; botao.textContent = 'Checking with Telegram...'; }
+  try {
+    if (primeiraVez) {
+      // Ask Telegram first: a wrong key would otherwise leave the user staring at a QR code
+      // that never loads, with no hint about what is wrong.
+      const r = await api.validarChaveApi(id, hash);
+      if (!r.ok) {
+        if (erroEl) { erroEl.textContent = r.error; erroEl.classList.remove('oculto'); }
+        toast(r.error, true);
+        return;
+      }
+    }
+    if (await chamar(botao, 'salvarChaveApi', id, hash)) {
+      $(idEl).value = ''; $(hashEl).value = '';
+      toast('App key accepted. Scan the QR code to sign in.');
+      editandoChave = false;
+      telaAtual = 'unidade';       // the drive screen now shows the QR code
+      qrPedido = false;            // let the QR code start on the next update
+      carregarOpcoes(); recarregarEstado();
+    }
+  } finally {
+    if (primeiraVez && botao) { botao.disabled = false; if (rotulo) botao.textContent = rotulo; }
   }
 }
-$('btSalvarChave').onclick = () => salvarChave('apiId', 'apiHash', $('btSalvarChave'));
-$('btSalvarChaveLogin').onclick = () => salvarChave('apiIdLogin', 'apiHashLogin', $('btSalvarChaveLogin'));
+$('btSalvarChave').onclick = () => salvarChave('apiId', 'apiHash', $('btSalvarChave'), false);
+$('btSalvarChaveLogin').onclick = () => salvarChave('apiIdLogin', 'apiHashLogin', $('btSalvarChaveLogin'), !(estado && estado.hasApi));
+$('btTrocarChave').onclick = () => { editandoChave = true; recarregarEstado(); };
+$('btCancelarChave').onclick = () => { editandoChave = false; qrPedido = false; recarregarEstado(); };
 $('btLimparChave').onclick = async () => {
   if (!confirm('Go back to the key built into this copy? You will be signed out if you are logged in.')) return;
   if (await chamar($('btLimparChave'), 'limparChaveApi')) {
@@ -399,3 +427,6 @@ $('btBuscar').onclick = async () => {
 
 api.aoMudarEstado(render);
 chamar(null, 'estado').then((s) => s && render(s));
+
+// Used by build/verify-login-flow.js, which loads this page in a hidden window.
+export { render, salvarChave };
