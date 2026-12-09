@@ -27,6 +27,9 @@ Artifacts land in `dist/`:
 - `Tele2Drive-0.10.0-portable.exe`
 
 Helpers:
+- `npm run clean` — removes electron-builder/NSIS staging left in `%TEMP%` (`ns*.tmp`, `t-XXXXXX`);
+  `npm run clean -- --all` also removes `dist\win-unpacked`. It is chained at the end of
+  `npm run dist`, and skips locked entries (a portable copy running from `%TEMP%` locks its own).
 - `node build/verify-asar.js` — checks the packaged bundle (English UI, embedded key, categories)
 - `node build/check-wiring.js` — every element id used by the renderer exists in the HTML
 - `python3 build/gerar-icone-tele2drive.py` — regenerates `assets/icon.png` and `assets/icon.ico`
