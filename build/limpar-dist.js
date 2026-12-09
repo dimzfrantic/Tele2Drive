@@ -1,13 +1,18 @@
-// Apaga de dist\ os .exe/.blockmap de versões antigas — fica só a versão atual do package.json.
-// Roda sozinho antes de cada "npm run dist" e também depois (para limpar o que estava em uso).
+// Removes old installers from dist\ and dist-public\ so only the current version stays.
+// Runs before and after every build.
 const fs = require('fs');
 const path = require('path');
 const { version } = require('../package.json');
-const dist = path.join(__dirname, '..', 'dist');
-if (!fs.existsSync(dist)) process.exit(0);
-for (const f of fs.readdirSync(dist)) {
-  const m = /^Tele2Drive-(\d+\.\d+\.\d+)-/.exec(f);
-  if (!m || m[1] === version) continue;
-  try { fs.rmSync(path.join(dist, f), { force: true }); console.log('apagado:', f); }
-  catch (e) { console.log('em uso (feche o app e rode de novo):', f); }
+const RAIZ = path.join(__dirname, '..');
+const RE = /^Tele2Drive-(?:Public-)?(\d+\.\d+\.\d+)-/;
+
+for (const sub of ['dist', 'dist-public']) {
+  const dir = path.join(RAIZ, sub);
+  if (!fs.existsSync(dir)) continue;
+  for (const f of fs.readdirSync(dir)) {
+    const m = RE.exec(f);
+    if (!m || m[1] === version) continue;
+    try { fs.rmSync(path.join(dir, f), { force: true }); console.log('removed:', sub + '/' + f); }
+    catch (e) { console.log('in use (close the app and run again):', sub + '/' + f); }
+  }
 }

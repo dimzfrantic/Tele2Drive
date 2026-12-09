@@ -9,6 +9,11 @@ const { winfspInstalled } = require('./src/mount');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
+// The public build ships without an app key, so it keeps its own data folder: it can sit next
+// to the personal build without sharing settings, login or index.
+const VARIANTE = require('./package.json').variant;
+if (VARIANTE === 'public') app.setPath('userData', app.getPath('userData') + '-public');
+
 // Versão portátil: guarda tudo ao lado do .exe
 const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
 const dataDir = portableDir ? path.join(portableDir, 'Tele2Drive-dados') : path.join(app.getPath('userData'), 'dados');

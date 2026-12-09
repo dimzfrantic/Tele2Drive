@@ -214,6 +214,9 @@ function renderChave(k) {
   $('chaveStatus').textContent = k.source === 'user' ? `Using your own key (api_id ${k.apiId}).`
     : k.source === 'builtin' ? `Using the key built into this copy (api_id ${k.apiId}).`
     : 'No app key yet: enter your own below to be able to sign in.';
+  $('chaveIntro').textContent = k.source === 'none'
+    ? 'This build does not include an app key. Register your own at my.telegram.org (API development tools) and paste api_id and api_hash below.'
+    : 'Tele2Drive talks to Telegram with an app key (api_id and api_hash) registered at my.telegram.org. This build ships with one; you can use your own instead.';
   $('chaveDetalhes').open = k.source !== 'builtin';
   $('btLimparChave').disabled = k.source !== 'user';
 }

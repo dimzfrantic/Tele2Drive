@@ -22,15 +22,34 @@ npm test
 npx electron-builder --win nsis portable
 ```
 
-Artifacts land in `dist/`:
-- `Tele2Drive-0.10.0-setup.exe` (NSIS installer, also installs WinFsp)
-- `Tele2Drive-0.10.0-portable.exe`
+Two variants are built from the same tree. Only one thing differs: whether the Telegram app key
+(`src/chave-api.dat`) is bundled.
+
+| | Personal | Public |
+|---|---|---|
+| command | `npm run dist:personal` | `npm run dist:public` |
+| config | `package.json` → `build` | `build/public.config.js` |
+| output | `dist/` | `dist-public/` |
+| app key | embedded, works out of the box | **not** embedded, user pastes their own in Options |
+| productName | Tele2Drive | Tele2Drive Public |
+| appId | com.dimzfrantic.tele2drive | com.dimzfrantic.tele2drive.public |
+| artifacts | `Tele2Drive-0.10.0-setup.exe` / `-portable.exe` | `Tele2Drive-Public-0.10.0-setup.exe` / `-portable.exe` |
+
+`npm run dist` builds both. Different productName/appId means both can be installed side by side
+(separate folders, shortcuts and uninstall entries).
+
+Artifacts:
+- `dist/Tele2Drive-0.10.0-setup.exe` — NSIS installer, also installs WinFsp
+- `dist/Tele2Drive-0.10.0-portable.exe`
+- `dist-public/Tele2Drive-Public-0.10.0-setup.exe`
+- `dist-public/Tele2Drive-Public-0.10.0-portable.exe`
 
 Helpers:
 - `npm run clean` — removes electron-builder/NSIS staging left in `%TEMP%` (`ns*.tmp`, `t-XXXXXX`);
   `npm run clean -- --all` also removes `dist\win-unpacked`. It is chained at the end of
   `npm run dist`, and skips locked entries (a portable copy running from `%TEMP%` locks its own).
-- `node build/verify-asar.js` — checks the packaged bundle (English UI, embedded key, categories)
+- `node build/verify-asar.js [--public]` — checks a packaged bundle: English UI, categories, and
+  that the key is present (personal) or absent (public)
 - `node build/check-wiring.js` — every element id used by the renderer exists in the HTML
 - `python3 build/gerar-icone-tele2drive.py` — regenerates `assets/icon.png` and `assets/icon.ico`
 
@@ -41,7 +60,8 @@ Helpers:
 
 Two ways to supply a key at runtime:
 1. Built-in key: `src/chave-api.dat`, baked into the build (what this build uses).
-2. User key: Options → *Telegram app key* → *Use my own api_id and api_hash*. Stored in
+2. User key: Options → *Telegram app key* → *Use my own api_id and api_hash*. The public build has
+   no built-in key, so it starts on this path and the form opens by itself. Stored in
    `config.json` with `apiHash` encrypted by Windows DPAPI; the hash is never shown again after
    saving. Changing the key signs the user out, because the session belongs to the old api_id.
 
