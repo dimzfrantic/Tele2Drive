@@ -95,6 +95,27 @@ Two ways to supply a key at runtime:
 - The XOR key in `src/chave-api.js` stays as-is (it obfuscates the embedded key file).
 - "Based on Xerife TeleDisco" credit stays in the footer, per LICENCA.txt.
 
+## Publishing
+
+`publish.ps1` replaces the upstream `publicar-github.ps1` (removed: it pushed to a repo named
+`xerife-teledisco`, committed as "Xerife Tech" and published Xerife-branded release notes).
+
+```powershell
+.\publish.ps1                      # create/refresh the repo (private by default), push source
+.\publish.ps1 -Visibility public
+.\publish.ps1 -Release             # also upload the PUBLIC build to a v<version> release
+```
+
+It refuses to continue when a sensitive file is tracked (`chave-api.dat`, `.apikey.txt`, `dados/`,
+`config.json`, `registro.log`, `dist/`, `dist-public/`), and `-Release` only uploads artifacts from
+`dist-public/` — the personal build in `dist/` carries the embedded app key and must never be
+published.
+
+Docs are English-only now: `README.md` is the Tele2Drive README, `LICENSE` is the English version
+of the terms, `LICENCA.txt` is the original Portuguese text (authoritative). The Portuguese
+`LEIA-ME.md` and the upstream screenshots in `docs/imagens/` were removed — they showed the old
+Portuguese sidebar UI.
+
 ## Known limitations
 
 - WinFsp must be installed for the drive to accept files over 50 MB. The installer bundles
