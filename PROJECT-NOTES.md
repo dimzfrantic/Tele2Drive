@@ -111,6 +111,10 @@ It refuses to continue when a sensitive file is tracked (`chave-api.dat`, `.apik
 `dist-public/` — the personal build in `dist/` carries the embedded app key and must never be
 published.
 
+Live repo: <https://github.com/dimzfrantic/Tele2Drive> (public). Releases use the fixed asset names
+`Tele2Drive-Public-Setup.exe` / `Tele2Drive-Public-Portable.exe`, so
+`releases/latest/download/<name>` always resolves to the newest version.
+
 Docs are English-only now: `README.md` is the Tele2Drive README, `LICENSE` is the English version
 of the terms, `LICENCA.txt` is the original Portuguese text (authoritative). The Portuguese
 `LEIA-ME.md` and the upstream screenshots in `docs/imagens/` were removed — they showed the old
