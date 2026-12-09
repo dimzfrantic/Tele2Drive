@@ -31,7 +31,7 @@ $sensivel = 'chave-api\.dat$|\.apikey\.txt$|(^|/)dados/|config\.json$|registro\.
 
 $pkg    = Get-Content package.json -Raw -Encoding UTF8 | ConvertFrom-Json
 $versao = $pkg.version
-"Tele2Drive $versao | repo $Repo | visibility $Visibility | release: $($Release.IsPresent)"
+"Tele2Drive $versao | repo $Repo | visibility $Visibility (only used if the repo must be created) | release: $($Release.IsPresent)"
 
 # --- 1. nothing sensitive may be tracked ------------------------------------------------------
 $proibidos = git ls-files | Select-String -Pattern $sensivel

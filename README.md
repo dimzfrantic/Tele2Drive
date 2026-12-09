@@ -39,6 +39,20 @@ Telegram does not limit how much you store in total, only the size of a single f
 Tele2Drive splits larger files into parts automatically, so from your side it is **unlimited
 space with no file-size limit**.
 
+## Download
+
+| File | What it is |
+|---|---|
+| [**Tele2Drive-Public-Setup.exe**](../../releases/latest/download/Tele2Drive-Public-Setup.exe) | Installs with a shortcut, starts with Windows and installs WinFsp |
+| [**Tele2Drive-Public-Portable.exe**](../../releases/latest/download/Tele2Drive-Public-Portable.exe) | Runs without installing; keeps data in the `Tele2Drive-dados` folder next to the .exe |
+
+Both builds ship **without a Telegram app key**: on first run you paste your own `api_id`/`api_hash`
+from [my.telegram.org](https://my.telegram.org) (*API development tools*) — see
+[Telegram app key](#telegram-app-key-api_id--api_hash) below.
+
+Requirements: Windows 10 or 11 (64-bit) and a Telegram account. If Windows shows "Windows protected
+your PC", click **More info › Run anyway** (the program has no paid code-signing certificate).
+
 ## Features
 
 - **Easy sign-in:** QR code (default) or phone number, with two-step verification support.
