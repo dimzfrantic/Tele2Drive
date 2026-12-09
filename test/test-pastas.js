@@ -129,11 +129,24 @@ function req(port, method, p, body, headers = {}) {
   assert.ok(index.get('/Imagens/a.jpg') && index.get('/Imagens/solto.txt'));
   console.log('OK: apagar a pasta preserva o canal e dá para trazer de volta');
 
-  // 8) canal apagado no Telegram -> pasta sai da unidade
+  // 8) canal apagado no Telegram -> pasta sai da unidade e da lista
   tg.canais.delete(cel.id);
   await pa.detectar();
   assert.ok(!index.get('/Backup Celular'));
-  console.log('OK: canal apagado no Telegram some da unidade');
+  assert.ok(!pa.lista().some((x) => x.path === '/Backup Celular'), 'entrada sai da lista de pastas');
+  console.log('OK: canal apagado no Telegram some da unidade e da lista');
+
+  // 8b) pasta já tirada da unidade (off) e depois o canal apagado -> também sai da lista
+  const extra = tg.novoCanal('Extra');
+  tg.postar(extra, 'a.txt', Buffer.from('A'));
+  await pa.detectar(); await pa.importar();
+  assert.ok(index.get('/Extra/a.txt'), 'canal novo virou pasta com arquivo');
+  await req(port, 'DELETE', '/Extra');
+  assert.ok(pa.lista().some((x) => x.path === '/Extra' && x.off), 'pasta aparece como fora da unidade');
+  tg.canais.delete(String(extra.id));
+  await pa.detectar();
+  assert.ok(!pa.lista().some((x) => x.path === '/Extra'), 'canal apagado tira a pasta da lista mesmo com ela fora da unidade');
+  console.log('OK: pasta fora da unidade cujo canal foi apagado sai da lista');
 
   // 9) outro computador: as pastas vão junto na mesclagem
   const base = { rev: 1, nodes: [], meta: {} };

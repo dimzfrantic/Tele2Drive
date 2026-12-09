@@ -201,14 +201,16 @@ class Pastas {
       this.index.changed();
       this.log(`Private channel "${c.title}" found: it became the folder ${p} in the drive.`);
     }
-    // canais apagados no Telegram
-    for (const e of Object.values(this.mapa())) {
-      if (e.off || vistos.has(String(e.ref.id))) continue;
+    // canais apagados no Telegram -> a entrada sai da lista de pastas (não há nada para trazer de volta).
+    // Entradas já tiradas da unidade (off) também são checadas: senão uma pasta "fora da unidade"
+    // cujo canal foi apagado ficaria na lista para sempre.
+    for (const [chave, e] of Object.entries(this.mapa())) {
+      if (vistos.has(String(e.ref.id))) continue;
       if (await this.tg.canalExiste(e.ref)) continue;
-      e.off = true; e.apagado = true; e.at = Date.now();
       if (this.index.get(e.path)) this.index.remove(e.path);
+      delete this.mapa()[chave];
       this.index.changed();
-      this.log(`The channel "${e.title}" was deleted on Telegram: the folder ${e.path} left the drive.`);
+      this.log(`The channel "${e.title}" was deleted on Telegram: removed from the folder list.`);
     }
   }
 
