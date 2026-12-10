@@ -393,6 +393,7 @@ class Engine {
 
   /** Junta o índice que outro computador salvou no canal com o deste computador. */
   _aplicarRemoto(remoto) {
+    if (this.config.lastBackupMsgId && remoto.msgId <= this.config.lastBackupMsgId) return;
     const prevParts = [];
     for (const n of this.index.nodes.values()) {
       if (n.type === 'file') for (const pt of n.parts || []) if (!pt.chat || pt.dono) prevParts.push(pt);

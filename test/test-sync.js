@@ -8,6 +8,8 @@ const fs = require('fs');
 const { IndexStore } = require('../src/index-store');
 const { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal, categoria, nomeSeguro } = require('../src/sync');
 const { DriveServer } = require('../src/webdav');
+const { Api } = require('telegram');
+const { infoMidia, TelegramStorage, INDEX_FILE_NAME } = require('../src/telegram');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tdsync-'));
 
@@ -136,6 +138,47 @@ const tg = {
   assert.strictEqual(mi.get('/Telegram/Chat A/Photos/velha.jpg').parts[0].msgId, 77, 'mesma mensagem, sem reenvio');
   assert.strictEqual(migrarCategorias(mi, null), 0, 'segunda execução não faz nada (idempotente)');
   console.log('OK: migração das categorias para inglês (idempotente)');
+
+  // 6) infoMidia: GIF and round video note allowed only in folder channels (incluirCurtos), skipped in sync chats
+  const mkDocMsg = (id, mimeType, attributes) => ({
+    id, date: 1700000000,
+    media: { document: { size: 12345, mimeType, attributes } },
+  });
+  const gifMsg = mkDocMsg(101, 'video/mp4', [new Api.DocumentAttributeVideo({ duration: 3, w: 320, h: 240 }), new Api.DocumentAttributeAnimated()]);
+  const roundMsg = mkDocMsg(102, 'video/mp4', [new Api.DocumentAttributeVideo({ duration: 5, w: 240, h: 240, roundMessage: true })]);
+  const stickerMsg = mkDocMsg(103, 'image/webp', [new Api.DocumentAttributeSticker({ alt: 'x', stickerset: new Api.InputStickerSetEmpty() })]);
+  const voiceMsg = mkDocMsg(104, 'audio/ogg', [new Api.DocumentAttributeAudio({ duration: 4, voice: true })]);
+  assert.strictEqual(infoMidia(gifMsg), null, 'sync chat skips GIF');
+  assert.strictEqual(infoMidia(roundMsg), null, 'sync chat skips round video note');
+  assert.ok(infoMidia(gifMsg, { incluirCurtos: true })?.name.endsWith('.mp4'), 'folder channel imports GIF');
+  assert.ok(infoMidia(roundMsg, { incluirCurtos: true })?.name.endsWith('.mp4'), 'folder channel imports round video note');
+  assert.strictEqual(infoMidia(stickerMsg, { incluirCurtos: true }), null, 'sticker still skipped');
+  assert.strictEqual(infoMidia(voiceMsg, { incluirCurtos: true }), null, 'voice note still skipped');
+  console.log('OK: infoMidia incluirCurtos allows GIF/round video only in folder channels');
+
+  // 7) findLatestIndex never rolls back to an older message when search lags
+  const mkIdxMsg = (id) => ({ id, media: { document: { attributes: [new Api.DocumentAttributeFilename({ fileName: INDEX_FILE_NAME })] } } });
+  const tgStub = Object.create(TelegramStorage.prototype);
+  tgStub.peer = 'main';
+  let downloaded = 0;
+  tgStub.client = {
+    async getMessages(_peer, opts) {
+      // Simulate Telegram search lag: search returns only stale id 140, while timeline has 145
+      if (opts.search) return [mkIdxMsg(140)];
+      return [mkIdxMsg(145), mkIdxMsg(140)];
+    },
+    async downloadMedia(m) { downloaded++; return Buffer.from(JSON.stringify({ rev: m.id, nodes: [], meta: {} })); },
+  };
+  const idxR1 = await tgStub.findLatestIndex(145);
+  assert.strictEqual(idxR1.igual, true, 'finds newest index from timeline without stale search rollback');
+  assert.strictEqual(downloaded, 0, 'does not download when newest matches conhecido');
+
+  // Even if timeline only shows older id 140 < conhecido 145, must not roll back
+  tgStub.client.getMessages = async () => [mkIdxMsg(140)];
+  const idxR2 = await tgStub.findLatestIndex(145);
+  assert.strictEqual(idxR2.igual, true, 'never treats older msgId < conhecido as newer remote');
+  assert.strictEqual(downloaded, 0, 'does not download older index');
+  console.log('OK: findLatestIndex prevents stale index rollback');
 
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log('ALL OK');

@@ -50,7 +50,7 @@ class TelegramStorage {
       connectionRetries: 10,
       autoReconnect: true,
       deviceModel: 'Tele2Drive',
-      appVersion: '0.11.0',
+      appVersion: '0.11.1',
       systemVersion: 'Windows',
     });
     this.client.setLogLevel('error');
@@ -390,7 +390,7 @@ class TelegramStorage {
   async *varrerCanal(ref, minId) {
     for await (const msg of this.client.iterMessages(this._peerDe(ref), { minId: minId || 0, waitTime: 1 })) {
       if (!msg || !msg.media) continue;
-      yield { msg, info: infoMidia(msg) };
+      yield { msg, info: infoMidia(msg, { incluirCurtos: true }) };
     }
   }
 
@@ -631,17 +631,22 @@ class TelegramStorage {
     return msgId;
   }
 
-  /** Procura o backup de índice mais recente no canal. Se for o mesmo de 'conhecido', não baixa. */
+  /** Procura o backup de índice mais recente no canal. Se for o mesmo ou mais antigo que 'conhecido', não baixa. */
   async findLatestIndex(conhecido) {
-    const msgs = await this.client.getMessages(this.peer, { limit: 30, search: INDEX_FILE_NAME });
-    let best = null;
-    for (const m of msgs) {
-      const name = m.media?.document?.attributes?.find((a) => a.fileName)?.fileName;
-      if (name !== INDEX_FILE_NAME) continue;
-      if (!best || m.id > best.id) best = m;
-    }
+    const achar = (msgs) => {
+      let best = null;
+      for (const m of msgs || []) {
+        const name = m.media?.document?.attributes?.find((a) => a.fileName)?.fileName;
+        if (name !== INDEX_FILE_NAME) continue;
+        if (!best || m.id > best.id) best = m;
+      }
+      return best;
+    };
+    // Read recent channel timeline first (avoids Telegram server-side search indexing lag after upload)
+    let best = achar(await this.client.getMessages(this.peer, { limit: 30 }));
+    if (!best) best = achar(await this.client.getMessages(this.peer, { limit: 30, search: INDEX_FILE_NAME }));
     if (!best) return null;
-    if (conhecido && best.id === conhecido) return { msgId: best.id, igual: true };
+    if (conhecido && best.id <= conhecido) return { msgId: best.id, igual: true };
     const buf = await this.client.downloadMedia(best, {});
     const data = JSON.parse(Buffer.from(buf).toString('utf8'));
     return { msgId: best.id, data };
@@ -668,8 +673,8 @@ function dataNome(msg) {
   return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
 }
 
-/** Nome, tamanho e tipo do arquivo de uma mensagem; null se não for arquivo (figurinha, GIF, voz, vídeo redondo). */
-function infoMidia(msg) {
+/** Nome, tamanho e tipo do arquivo de uma mensagem; null se não for arquivo (figurinha, voz, e GIF/vídeo redondo quando incluirCurtos=false). */
+function infoMidia(msg, { incluirCurtos = false } = {}) {
   const m = msg.media;
   if (!m) return null;
   if (m.photo && m.photo.sizes) {
@@ -680,15 +685,17 @@ function infoMidia(msg) {
   const doc = m.document;
   if (!doc || !doc.attributes) return null;
   const at = (cls) => doc.attributes.find((a) => a instanceof cls);
-  if (at(Api.DocumentAttributeSticker) || at(Api.DocumentAttributeAnimated)) return null;
+  if (at(Api.DocumentAttributeSticker)) return null;
+  const animated = at(Api.DocumentAttributeAnimated);
+  if (!incluirCurtos && animated) return null;
   const audio = at(Api.DocumentAttributeAudio);
   if (audio && audio.voice) return null;
   const video = at(Api.DocumentAttributeVideo);
-  if (video && video.roundMessage) return null;
+  if (!incluirCurtos && video && video.roundMessage) return null;
   const mime = doc.mimeType || '';
   let name = at(Api.DocumentAttributeFilename)?.fileName;
   if (!name && audio && (audio.performer || audio.title)) name = [audio.performer, audio.title].filter(Boolean).join(' - ') + (EXT_MIME[mime] || '.mp3');
-  if (!name) name = `${video ? 'video' : audio ? 'audio' : 'file'}_${dataNome(msg)}_${msg.id}${EXT_MIME[mime] || ''}`;
+  if (!name) name = `${video ? 'video' : animated ? 'gif' : audio ? 'audio' : 'file'}_${dataNome(msg)}_${msg.id}${EXT_MIME[mime] || ''}`;
   return { name, size: Number(doc.size), mime };
 }
 
@@ -703,7 +710,7 @@ async function validarChave(apiId, apiHash) {
   if (!Number.isInteger(id) || id <= 0) throw new Error('api_id must be a number.');
   if (!/^[0-9a-f]{32}$/.test(hash)) throw new Error('api_hash must be 32 hexadecimal characters (0-9, a-f).');
   const c = new TelegramClient(new StringSession(''), id, hash, {
-    connectionRetries: 1, autoReconnect: false, deviceModel: 'Tele2Drive', appVersion: '0.11.0', systemVersion: 'Windows',
+    connectionRetries: 1, autoReconnect: false, deviceModel: 'Tele2Drive', appVersion: '0.11.1', systemVersion: 'Windows',
   });
   c.setLogLevel('error');
   try {
