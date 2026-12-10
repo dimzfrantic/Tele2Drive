@@ -673,7 +673,7 @@ function dataNome(msg) {
   return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
 }
 
-/** Nome, tamanho e tipo do arquivo de uma mensagem; null se não for arquivo (figurinha, voz, e GIF/vídeo redondo quando incluirCurtos=false). */
+/** Nome, tamanho e tipo do arquivo de uma mensagem; null se não for arquivo (figurinha, e voz/GIF/vídeo redondo quando incluirCurtos=false). */
 function infoMidia(msg, { incluirCurtos = false } = {}) {
   const m = msg.media;
   if (!m) return null;
@@ -689,10 +689,10 @@ function infoMidia(msg, { incluirCurtos = false } = {}) {
   const animated = at(Api.DocumentAttributeAnimated);
   if (!incluirCurtos && animated) return null;
   const audio = at(Api.DocumentAttributeAudio);
-  if (audio && audio.voice) return null;
+  if (!incluirCurtos && audio && audio.voice) return null;
   const video = at(Api.DocumentAttributeVideo);
   if (!incluirCurtos && video && video.roundMessage) return null;
-  const mime = doc.mimeType || '';
+  const mime = (doc.mimeType || '').split(';')[0].trim().toLowerCase();
   let name = at(Api.DocumentAttributeFilename)?.fileName;
   if (!name && audio && (audio.performer || audio.title)) name = [audio.performer, audio.title].filter(Boolean).join(' - ') + (EXT_MIME[mime] || '.mp3');
   if (!name) name = `${video ? 'video' : animated ? 'gif' : audio ? 'audio' : 'file'}_${dataNome(msg)}_${msg.id}${EXT_MIME[mime] || ''}`;

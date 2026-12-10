@@ -147,14 +147,15 @@ const tg = {
   const gifMsg = mkDocMsg(101, 'video/mp4', [new Api.DocumentAttributeVideo({ duration: 3, w: 320, h: 240 }), new Api.DocumentAttributeAnimated()]);
   const roundMsg = mkDocMsg(102, 'video/mp4', [new Api.DocumentAttributeVideo({ duration: 5, w: 240, h: 240, roundMessage: true })]);
   const stickerMsg = mkDocMsg(103, 'image/webp', [new Api.DocumentAttributeSticker({ alt: 'x', stickerset: new Api.InputStickerSetEmpty() })]);
-  const voiceMsg = mkDocMsg(104, 'audio/ogg', [new Api.DocumentAttributeAudio({ duration: 4, voice: true })]);
+  const voiceMsg = mkDocMsg(104, 'audio/ogg; codecs=opus', [new Api.DocumentAttributeAudio({ duration: 4, voice: true })]);
   assert.strictEqual(infoMidia(gifMsg), null, 'sync chat skips GIF');
   assert.strictEqual(infoMidia(roundMsg), null, 'sync chat skips round video note');
+  assert.strictEqual(infoMidia(voiceMsg), null, 'sync chat skips voice note');
   assert.ok(infoMidia(gifMsg, { incluirCurtos: true })?.name.endsWith('.mp4'), 'folder channel imports GIF');
   assert.ok(infoMidia(roundMsg, { incluirCurtos: true })?.name.endsWith('.mp4'), 'folder channel imports round video note');
+  assert.ok(infoMidia(voiceMsg, { incluirCurtos: true })?.name.endsWith('.ogg'), 'folder channel imports voice note');
   assert.strictEqual(infoMidia(stickerMsg, { incluirCurtos: true }), null, 'sticker still skipped');
-  assert.strictEqual(infoMidia(voiceMsg, { incluirCurtos: true }), null, 'voice note still skipped');
-  console.log('OK: infoMidia incluirCurtos allows GIF/round video only in folder channels');
+  console.log('OK: infoMidia incluirCurtos allows GIF/round video/voice only in folder channels');
 
   // 7) findLatestIndex never rolls back to an older message when search lags
   const mkIdxMsg = (id) => ({ id, media: { document: { attributes: [new Api.DocumentAttributeFilename({ fileName: INDEX_FILE_NAME })] } } });
