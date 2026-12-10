@@ -2,7 +2,7 @@
 // and, with --all, the unpacked app folder in dist\.
 //
 //   npm run clean            temp staging only (safe, keeps the packaged artifacts)
-//   npm run clean -- --all   also removes dist\win-unpacked
+//   npm run clean -- --all   also removes dist\win-unpacked and dist-public\win-unpacked
 //
 // Locked entries are skipped and reported instead of failing: a running portable copy
 // keeps its extracted folder open.
@@ -59,7 +59,12 @@ for (const nome of nomes) {
   alvos.push(p);
 }
 
-if (all) alvos.push(path.join(root, 'dist', 'win-unpacked'));
+if (all) {
+  for (const sub of ['dist', 'dist-public']) {
+    const unpacked = path.join(root, sub, 'win-unpacked');
+    if (fs.existsSync(unpacked)) alvos.push(unpacked);
+  }
+}
 
 for (const p of alvos) {
   const bytes = tamanho(p);
