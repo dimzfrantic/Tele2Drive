@@ -37,8 +37,9 @@ assert.strictEqual(A.precisaChecar({}, agora), true);
 assert.strictEqual(A.precisaChecar({ checadoEm: agora - 1000 }, agora), false, 'fresh cache');
 assert.strictEqual(A.precisaChecar({ checadoEm: agora - A.INTERVALO_MS }, agora), true, 'exactly at the interval');
 assert.strictEqual(A.precisaChecar({ checadoEm: agora - A.INTERVALO_MS - 1 }, agora), true, 'past the interval');
+assert.strictEqual(A.INTERVALO_MS, 60 * 60 * 1000, 'default interval is 1 hour');
 assert.strictEqual(A.precisaChecar({ checadoEm: agora - 1000 }, agora, 500), true, 'custom interval');
-ok('precisaChecar: no cache -> check, fresh -> skip, 24h -> check again', true);
+ok('precisaChecar: no cache -> check, fresh -> skip, 1h -> check again', true);
 
 // --- avaliar ---------------------------------------------------------------------------------
 const cache = { tag: 'v0.11.0', url: 'https://github.com/dimzfrantic/Tele2Drive/releases/tag/v0.11.0' };

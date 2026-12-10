@@ -439,9 +439,13 @@ function mostrarAtualizacao(r) {
   $('txtAtualizacao').textContent = `Version ${r.versao} is available — you have ${r.atual}.`;
   caixa.classList.remove('oculto');
 }
-async function checarAtualizacao() {
-  mostrarAtualizacao(await chamar(null, 'verificarAtualizacao'));
+async function checarAtualizacao(forcar = false, botao = null) {
+  const r = await chamar(botao, 'verificarAtualizacao', forcar);
+  if (!r) return;
+  mostrarAtualizacao(r);
+  if (forcar && !r.disponivel) toast(`You are on the latest version (v${r.atual}).`);
 }
+$('btChecarAtualizacao').onclick = () => checarAtualizacao(true, $('btChecarAtualizacao'));
 $('btBaixarAtualizacao').onclick = () => chamar($('btBaixarAtualizacao'), 'abrirAtualizacao');
 $('btIgnorarAtualizacao').onclick = async () => {
   const caixa = $('avisoAtualizacao');

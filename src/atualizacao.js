@@ -6,7 +6,7 @@
 const https = require('https');
 
 const REPO = 'dimzfrantic/Tele2Drive';
-const INTERVALO_MS = 24 * 60 * 60 * 1000;   // check at most once a day
+const INTERVALO_MS = 60 * 60 * 1000;        // check at most once an hour
 const TIMEOUT_MS = 8000;
 const URL_PREFIXO = `https://github.com/${REPO}/releases/tag/`;
 const API_URL = `https://api.github.com/repos/${REPO}/releases/latest`;

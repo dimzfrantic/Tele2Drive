@@ -321,8 +321,8 @@ ipcMain.handle('cifraDesbloquear', wrap((senha) => engine.desbloquearCifra(senha
 ipcMain.handle('cifraTrocar', wrap((atual, nova) => engine.trocarSenhaCifra(atual, nova)));
 
 // --- update check (logic lives in src/atualizacao.js) ----------------------------------------
-// Ask GitHub at most once a day; a failed attempt still counts as an attempt so a machine that is
-// offline or rate limited does not hammer the API.
+// Ask GitHub at most once an hour; a failed background attempt still counts as an attempt so
+// a machine that is offline or rate limited does not hammer the API.
 ipcMain.handle('verificarAtualizacao', wrap(async (forcar) => {
   const atual = app.getVersion();
   if (forcar || atualizacao.precisaChecar(config.atualizacao)) {
@@ -332,10 +332,16 @@ ipcMain.handle('verificarAtualizacao', wrap(async (forcar) => {
     } catch (e) {
       registrar(`update check failed: ${e.message}`);
       config.atualizacao = { ...(config.atualizacao || {}), checadoEm: Date.now() };
+      saveConfig(config);
+      if (forcar) throw e;
     }
     saveConfig(config);
   }
-  const nova = atualizacao.avaliar({ atual, cache: config.atualizacao, ignorada: config.atualizacaoIgnorada });
+  const nova = atualizacao.avaliar({
+    atual,
+    cache: config.atualizacao,
+    ignorada: forcar ? null : config.atualizacaoIgnorada,
+  });
   return nova ? { disponivel: true, atual, ...nova } : { disponivel: false, atual };
 }));
 
