@@ -249,9 +249,12 @@ class Pastas {
         this.index.mkdirp(dir, true);
         let p = destino;
         if (this.index.get(p)) { const ext = path.posix.extname(p); const b = p.slice(0, p.length - ext.length); for (let i = 2; this.index.get(p); i++) p = `${b} (${i})${ext}`; }
+        const mtime = (msg.date || 0) * 1000 || Date.now();
+        const tombAt = this.index.meta.tombstones?.[keyOf(p)] || 0;
+        if (tombAt >= mtime) { conhecidas.add(ck + ':' + msg.id); continue; }
         const parte = { msgId: msg.id, size: info.size, chat: e.ref, dono: true };
         if (info.thumb) parte.thumb = info.thumb;
-        this.index.putFile(p, { size: info.size, parts: [parte], mtime: (msg.date || 0) * 1000 || Date.now() });
+        this.index.putFile(p, { size: info.size, parts: [parte], mtime });
         conhecidas.add(ck + ':' + msg.id);
         novos++; total++;
       }
@@ -314,6 +317,7 @@ class Pastas {
     let p = e.path;
     if (this.index.get(p) && this.entrada(p) !== e) throw new Error(`Another folder ${p} already exists. Rename it first.`);
     e.off = false; e.lastId = 0; e.at = Date.now();
+    this.index.clearTombstonesPrefix(p);
     this.index.mkdirp(p, true);
     this.index.changed();
     return e;

@@ -167,6 +167,29 @@ function req(port, method, p, body, headers = {}) {
   assert.ok(Object.values(r.json.meta.pastas).some((e) => e.title === 'Imagens'));
   console.log('OK: pastas-canal vão para os outros computadores');
 
+  // 10) reading a root file whose Telegram message was deleted removes it from index + records tombstone
+  await req(port, 'PUT', '/hilang-tg.txt', Buffer.from('GONE'));
+  const goneNode = index.get('/hilang-tg.txt');
+  assert.ok(goneNode, 'uploaded root file exists');
+  tg.main.msgs.delete(goneNode.parts[0].msgId);
+  await req(port, 'GET', '/hilang-tg.txt').catch(() => {});
+  assert.ok(!index.get('/hilang-tg.txt'), 'ENOENT during GET removes ghost entry from index');
+  assert.ok(index.meta.tombstones?.['/hilang-tg.txt'] > 0, 'ENOENT during GET records tombstone');
+  console.log('OK: GET ENOENT cleans up ghost entry');
+
+  // 11) importar() respects tombstones for older messages
+  const tombCh = tg.novoCanal('TombCh');
+  const oldMsgId = tg.postar(tombCh, 'old.txt', Buffer.from('OLD'), '', agora() - 60);
+  await pa.detectar(); await pa.importar();
+  assert.ok(index.get('/TombCh/old.txt'), 'initial import works');
+  await req(port, 'DELETE', '/TombCh/old.txt');
+  // simulate re-post or lastId reset with an older message than the tombstone
+  tg.canais.get(String(tombCh.id)).msgs.set(oldMsgId, { id: oldMsgId, date: agora() - 60, message: '', info: { name: 'old.txt', size: 3, mime: '' }, data: Buffer.from('OLD') });
+  pa.entrada('/TombCh').lastId = 0;
+  await pa.importar();
+  assert.ok(!index.get('/TombCh/old.txt'), 'importar skips file blocked by newer tombstone');
+  console.log('OK: importar respects tombstones');
+
   await srv.close();
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log('TUDO OK');

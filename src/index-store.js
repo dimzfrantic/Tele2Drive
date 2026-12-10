@@ -62,6 +62,27 @@ class IndexStore {
     return { app: 'xerife-teledisco', version: 1, rev: this.rev, savedAt: Date.now(), nodes: [...this.nodes.values()], meta: this.meta };
   }
 
+  _tomb(k, at) {
+    if (!this.meta.tombstones) this.meta.tombstones = {};
+    this.meta.tombstones[k] = at;
+  }
+
+  _clearTomb(k) {
+    if (!this.meta.tombstones) return;
+    delete this.meta.tombstones[k];
+    if (!Object.keys(this.meta.tombstones).length) delete this.meta.tombstones;
+  }
+
+  clearTombstonesPrefix(p) {
+    if (!this.meta.tombstones) return;
+    const k = keyOf(p);
+    const pre = k === '/' ? '/' : k + '/';
+    for (const tk of Object.keys(this.meta.tombstones)) {
+      if (tk === k || tk.startsWith(pre)) delete this.meta.tombstones[tk];
+    }
+    if (!Object.keys(this.meta.tombstones).length) delete this.meta.tombstones;
+  }
+
   _insert(node) {
     const k = keyOf(node.path);
     const pk = keyOf(parentOf(node.path));
@@ -106,6 +127,7 @@ class IndexStore {
     const now = Date.now();
     const node = { path: n, type: 'dir', mtime: now, ctime: now };
     this._insert(node);
+    this._clearTomb(keyOf(n));
     if (!silent) this.changed(); else this.rev++;
     return node;
   }
@@ -130,6 +152,7 @@ class IndexStore {
     const now = Date.now();
     const node = { path: old ? old.path : n, type: 'file', size, parts, mtime: mtime || now, ctime: old ? old.ctime : now };
     if (old) this.nodes.set(keyOf(n), node); else this._insert(node);
+    this._clearTomb(keyOf(n));
     this.changed();
     return old ? old.parts || [] : [];
   }
@@ -141,6 +164,7 @@ class IndexStore {
     const node = this.nodes.get(k);
     if (!node) throw Object.assign(new Error('Not found'), { code: 'ENOENT' });
     const removed = [];
+    const now = Date.now();
     const walk = (key) => {
       const nd = this.nodes.get(key);
       if (!nd) return;
@@ -148,6 +172,7 @@ class IndexStore {
       else removed.push(...(nd.parts || []));
       this.nodes.delete(key);
       this.children.delete(key);
+      this._tomb(key, now);
     };
     walk(k);
     this.children.get(keyOf(parentOf(node.path)))?.delete(k);
@@ -183,12 +208,14 @@ class IndexStore {
     walk(srcKey);
     const srcPath = src.path;
     // remove da árvore
-    for (const nd of items) { this.nodes.delete(keyOf(nd.path)); this.children.delete(keyOf(nd.path)); }
+    const now = Date.now();
+    for (const nd of items) { const k = keyOf(nd.path); this.nodes.delete(k); this.children.delete(k); this._tomb(k, now); }
     this.children.get(keyOf(parentOf(srcPath)))?.delete(srcKey);
     // reinsere com novo caminho (pais antes dos filhos)
     for (const nd of items) {
       nd.path = dst + nd.path.slice(srcPath.length);
       this._insert(nd);
+      this._clearTomb(keyOf(nd.path));
     }
     this.changed();
     return removed;
@@ -215,6 +242,7 @@ class IndexStore {
       const copy = JSON.parse(JSON.stringify(nd));
       copy.path = dst + nd.path.slice(srcPath.length);
       this._insert(copy); // cópia compartilha as mesmas mensagens (sem reenviar)
+      this._clearTomb(keyOf(copy.path));
     }
     this.changed();
     return removed;

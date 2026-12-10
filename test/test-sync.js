@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const { IndexStore } = require('../src/index-store');
-const { importarConversas, mesclarIndices, migrarCategorias, categoria, nomeSeguro } = require('../src/sync');
+const { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal, categoria, nomeSeguro } = require('../src/sync');
 const { DriveServer } = require('../src/webdav');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tdsync-'));
@@ -87,6 +87,39 @@ const tg = {
   const r2 = mesclarIndices(remoto, remoto, remoto);
   assert.strictEqual(r2.igualAoRemoto, true);
   console.log('OK: mesclagem entre computadores');
+
+  // tombstones: delete survives merge even when base is missing/stale, unless re-created later
+  const ti = new IndexStore(path.join(tmp, 'tomb.json'));
+  ti.mkdirp('/Backup', true);
+  ti.putFile('/Backup/a.txt', { size: 1, parts: [{ msgId: 1, size: 1 }], mtime: 100 });
+  ti.putFile('/Backup/b.txt', { size: 1, parts: [{ msgId: 2, size: 1 }], mtime: 100 });
+  ti.remove('/Backup/b.txt');
+  assert.ok(ti.meta.tombstones && ti.meta.tombstones['/backup/b.txt'] > 0, 'remove records a tombstone');
+  const rTomb = mesclarIndices(null, ti.toJSON(), mk([{ path: '/Backup', type: 'dir' }, f('/Backup/a.txt', 1, 100), f('/Backup/b.txt', 2, 100)]));
+  assert.ok(!rTomb.json.nodes.some((n) => n.path === '/Backup/b.txt'), 'tombstone blocks resurrection without base');
+  assert.strictEqual(rTomb.igualAoRemoto, false, 'new tombstone marks index dirty vs remote');
+  const rRecreated = mesclarIndices(null, ti.toJSON(), mk([{ path: '/Backup', type: 'dir' }, f('/Backup/a.txt', 1, 100), f('/Backup/b.txt', 9, Date.now() + 5000)]));
+  assert.ok(rRecreated.json.nodes.some((n) => n.path === '/Backup/b.txt'), 'newer re-upload beats older tombstone');
+  assert.ok(!rRecreated.json.meta.tombstones?.['/backup/b.txt'], 're-upload clears stale tombstone');
+  ti.putFile('/Backup/b.txt', { size: 2, parts: [{ msgId: 3, size: 2 }], mtime: Date.now() + 1000 });
+  assert.ok(!ti.meta.tombstones?.['/backup/b.txt'], 'putFile clears tombstone locally');
+  console.log('OK: tombstones prevent resurrection across merge');
+
+  // reconciliarMensagensPrincipal: main-channel messages deleted on Telegram are removed from index with tombstones
+  const ri = new IndexStore(path.join(tmp, 'reconcile.json'));
+  ri.mkdirp('/Sub', true);
+  ri.mkdirp('/ChannelFolder', true);
+  ri.putFile('/root-hilang.txt', { size: 1, parts: [{ msgId: 10, size: 1 }], mtime: 100 });
+  ri.putFile('/root-ada.txt', { size: 1, parts: [{ msgId: 11, size: 1 }], mtime: 100 });
+  ri.putFile('/Sub/nested-hilang.txt', { size: 1, parts: [{ msgId: 12, size: 1 }], mtime: 100 });
+  ri.putFile('/ChannelFolder/kept.txt', { size: 1, parts: [{ msgId: 13, size: 1, chat: { type: 'channel', id: '99' }, dono: true }], mtime: 100 });
+  const tgRec = { async mensagensExistem(ref, ids) { assert.strictEqual(ref, null); return ids.map((id) => id === 11); } };
+  const recRemoved = await reconciliarMensagensPrincipal(tgRec, ri, () => {});
+  assert.strictEqual(recRemoved, 2, 'removes both missing main-channel files');
+  assert.ok(!ri.get('/root-hilang.txt') && !ri.get('/Sub/nested-hilang.txt'));
+  assert.ok(ri.get('/root-ada.txt') && ri.get('/ChannelFolder/kept.txt'));
+  assert.ok(ri.meta.tombstones?.['/root-hilang.txt'] > 0, 'reconcile records tombstone');
+  console.log('OK: reconciliarMensagensPrincipal removes deleted main-channel files');
 
   // migração das pastas de categoria em português -> inglês (só o índice muda)
   const mi = new IndexStore(path.join(tmp, 'mig.json'));

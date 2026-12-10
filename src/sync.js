@@ -78,9 +78,12 @@ async function importarConversas(tg, index, conversas, { log, progresso, cancela
       const dir = `${pasta}/${categoria(info.name, info.mime)}`;
       index.mkdirp(dir, true);
       const p = caminhoLivre(index, `${dir}/${nomeSeguro(info.name, 'file_' + msg.id)}`);
+      const mtime = (msg.date || 0) * 1000 || Date.now();
+      const tombAt = index.meta.tombstones?.[keyOf(p)] || 0;
+      if (tombAt >= mtime) { conhecidas.add(ck + ':' + msg.id); continue; }
       const parte = { msgId: msg.id, size: info.size, chat: c.ref };
       if (info.thumb) parte.thumb = info.thumb;
-      index.putFile(p, { size: info.size, parts: [parte], mtime: (msg.date || 0) * 1000 || Date.now() });
+      index.putFile(p, { size: info.size, parts: [parte], mtime });
       conhecidas.add(ck + ':' + msg.id);
       novos++; total++;
       if (progresso && novos % 10 === 0) progresso({ conversa: c.title, novos, vistos });
@@ -148,10 +151,19 @@ function mesclarMeta(base, local, remoto) {
   return out;
 }
 
+const TOMBSTONE_TTL_MS = 30 * 24 * 3600 * 1000;
+
 /** Merge de 3 vias dos índices (JSON de IndexStore.toJSON). Retorna {json, igualAoRemoto}. */
 function mesclarIndices(base, local, remoto) {
   const mapa = (j) => new Map((j?.nodes || []).filter((n) => n.path !== '/').map((n) => [keyOf(n.path), n]));
   const B = mapa(base), L = mapa(local), R = mapa(remoto);
+  const now = Date.now();
+  const tl = local?.meta?.tombstones || {}, tr = remoto?.meta?.tombstones || {};
+  const tombstones = {};
+  for (const k of new Set([...Object.keys(tl), ...Object.keys(tr)])) {
+    const at = Math.max(Number(tl[k]) || 0, Number(tr[k]) || 0);
+    if (at > 0 && !(at > 1e12 && now - at > TOMBSTONE_TTL_MS)) tombstones[k] = at;
+  }
   const out = new Map();
   for (const k of new Set([...L.keys(), ...R.keys()])) {
     const b = B.get(k), l = L.get(k), r = R.get(k);
@@ -160,16 +172,51 @@ function mesclarIndices(base, local, remoto) {
     if (l && r) pega = sl === sr ? l : sl === sb ? r : sr === sb ? l : ((r.mtime || 0) > (l.mtime || 0) ? r : l);
     else if (l) pega = b && sl === sb ? null : l;       // apagado no outro computador
     else pega = b && sr === sb ? null : r;              // apagado neste computador
+    const tombAt = tombstones[k] || 0;
+    if (pega && tombAt) {
+      const nodeTime = Math.max(Number(pega.mtime) || 0, Number(pega.ctime) || 0);
+      if (tombAt >= nodeTime) pega = null;
+      else delete tombstones[k];
+    }
     if (pega) out.set(k, pega);
   }
   const meta = mesclarMeta(base?.meta, local?.meta, remoto?.meta);
+  if (Object.keys(tombstones).length) meta.tombstones = tombstones;
+  else delete meta.tombstones;
   const nodes = [...out.values()];
   let igual = nodes.length === R.size && nodes.every((n) => assinatura(R.get(keyOf(n.path))) === assinatura(n));
-  if (igual) igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {}) && JSON.stringify(meta.cifra || null) === JSON.stringify(remoto?.meta?.cifra || null);
+  if (igual) igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {}) && JSON.stringify(meta.cifra || null) === JSON.stringify(remoto?.meta?.cifra || null) && JSON.stringify(meta.tombstones || {}) === JSON.stringify(remoto?.meta?.tombstones || {});
   return {
     json: { app: 'xerife-teledisco', version: 1, rev: Math.max(local?.rev || 0, remoto?.rev || 0) + (igual ? 0 : 1), nodes, meta },
     igualAoRemoto: igual,
   };
 }
 
-module.exports = { importarConversas, mesclarIndices, migrarCategorias, categoria, nomeSeguro, chaveDoRef, chaveDaParte, PASTA_RAIZ };
+/** Verifica no canal principal do TeleDisco se algum arquivo teve sua mensagem apagada no Telegram. */
+async function reconciliarMensagensPrincipal(tg, index, log, apagarOrfas) {
+  const itens = [];
+  for (const n of index.nodes.values()) {
+    if (n.type !== 'file') continue;
+    for (const pt of n.parts || []) {
+      if (!pt.chat && Number.isInteger(pt.msgId)) itens.push({ path: n.path, id: pt.msgId });
+    }
+  }
+  if (!itens.length) return 0;
+  const sumiram = new Set();
+  for (let a = 0; a < itens.length; a += 100) {
+    const lote = itens.slice(a, a + 100);
+    const existe = await tg.mensagensExistem(null, lote.map((x) => x.id));
+    lote.forEach((x, j) => { if (!existe[j]) sumiram.add(x.path); });
+  }
+  let removidos = 0;
+  for (const p of sumiram) {
+    if (!index.get(p)) continue;
+    const restos = index.remove(p);
+    removidos++;
+    if (apagarOrfas && restos.length > 1) await apagarOrfas(restos).catch(() => {});
+  }
+  if (removidos && log) log(`Main channel: ${removidos} file(s) deleted on Telegram removed from the drive.`);
+  return removidos;
+}
+
+module.exports = { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal, categoria, nomeSeguro, chaveDoRef, chaveDaParte, PASTA_RAIZ };

@@ -9,7 +9,7 @@ const { DriveServer } = require('./webdav');
 const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo } = require('./mount');
 const { lerChaveEmbutida } = require('./chave-api');
 const QRCode = require('qrcode');
-const { importarConversas, mesclarIndices, migrarCategorias } = require('./sync');
+const { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal } = require('./sync');
 const { Pastas } = require('./pastas');
 const { Miniaturas } = require('./miniaturas');
 const cifra = require('./cifra');
@@ -393,6 +393,10 @@ class Engine {
 
   /** Junta o índice que outro computador salvou no canal com o deste computador. */
   _aplicarRemoto(remoto) {
+    const prevParts = [];
+    for (const n of this.index.nodes.values()) {
+      if (n.type === 'file') for (const pt of n.parts || []) if (!pt.chat || pt.dono) prevParts.push(pt);
+    }
     const { json, igualAoRemoto } = mesclarIndices(this._lerBase(), this.index.toJSON(), remoto.data);
     const antes = this.index.stats().files;
     this.index.fromJSON(json);
@@ -401,6 +405,7 @@ class Engine {
     this.config.lastBackupMsgId = remoto.msgId;
     this.saveConfig(this.config);
     if (!igualAoRemoto) this.index.changed(); // envia a versão juntada
+    if (prevParts.length) this.apagarOrfas(prevParts).catch(() => {});
     this._carregarChave();
     const depois = this.index.stats().files;
     this.log(`Changes from another computer applied (${depois - antes >= 0 ? '+' : ''}${depois - antes} files).`);
@@ -546,7 +551,12 @@ class Engine {
       await this.pastas.processarPendentes();
       await this.pastas.detectar();
       await this.pastas.importar();
-      if (completo) await this.pastas.verificarApagados();
+      const deviaReconciliar = completo || !this._ultimaReconciliacao || (Date.now() - this._ultimaReconciliacao >= 5 * 60 * 1000);
+      if (deviaReconciliar) {
+        this._ultimaReconciliacao = Date.now();
+        await this.pastas.verificarApagados();
+        await reconciliarMensagensPrincipal(this.tg, this.index, this.log, (p) => this.apagarOrfas(p));
+      }
       this._emit();
     });
   }
