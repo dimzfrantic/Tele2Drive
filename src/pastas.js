@@ -109,64 +109,123 @@ class Pastas {
     return true;
   }
 
-  _agendar() {
+  _agendar(delayMs = 8000) {
     clearTimeout(this._timer);
-    this._timer = setTimeout(() => this.processarPendentes().catch((x) => this.log('Folders:', x.errorMessage || x.message)), 8000);
+    const delay = Math.max(1000, Math.min(60 * 60 * 1000, Number(delayMs) || 8000));
+    this._timer = setTimeout(() => this.processarPendentes().catch((x) => this.log('Folders:', x.errorMessage || x.message)), delay);
   }
 
   /** Cria canais das pastas novas e move para o canal certo os arquivos que mudaram de pasta. */
+  _temPartesForaDoCanal(top, ref) {
+    const prefix = keyOf(top) + '/';
+    for (const node of this.index.nodes.values()) {
+      if (node.type !== 'file' || !keyOf(node.path).startsWith(prefix)) continue;
+      for (const part of node.parts || []) {
+        if (!part.chat || part.chat.type !== 'channel' || String(part.chat.id) !== String(ref.id)) return true;
+      }
+    }
+    return false;
+  }
+
   async processarPendentes() {
+    // Rebuild the relocation queue from the persisted index. The in-memory Set
+    // is lost when the app exits, but foreign message references are still visible.
+    for (const entry of Object.values(this.mapa())) {
+      if (!entry || entry.off || !entry.ref) continue;
+      const directory = this.index.get(entry.path);
+      if (!directory || directory.type !== 'dir') continue;
+      if (this._temPartesForaDoCanal(entry.path, entry.ref)) this.pendentes.add(entry.path);
+    }
+
     const lista = [...this.pendentes];
     this.pendentes.clear();
     for (const top of lista) {
       const node = this.index.get(top);
       if (!node || node.type !== 'dir') continue;
-      const e = this.entrada(top);
-      const ref = e && !e.off ? e.ref : (await this._criar(top)).ref;
-      await this.realocar(top, ref);
+      const entry = this.entrada(top);
+      const ref = entry && !entry.off ? entry.ref : (await this._criar(top)).ref;
+      const completo = await this.realocar(top, ref);
+      if (!completo) this.pendentes.add(top);
     }
-  }
 
+    // Do not spin every few seconds on a persistent Telegram/API failure.
+    // FloodWait itself is handled by TelegramStorage and waits the full server delay.
+    if (this.pendentes.size) this._agendar(30000);
+  }
   /** Arquivos da pasta que estão em outro canal são encaminhados para o canal da pasta (sem reenviar). */
   async realocar(top, ref) {
     const grupos = new Map(); // origem -> [{node, i}]
     const walk = (k) => {
       for (const ck of this.index.children.get(k) || []) {
-        const n = this.index.nodes.get(ck);
-        if (!n) continue;
-        if (n.type === 'dir') { walk(ck); continue; }
-        (n.parts || []).forEach((pt, i) => {
-          if (pt.chat && pt.chat.type === 'channel' && String(pt.chat.id) === String(ref.id)) return;
-          const og = pt.chat ? JSON.stringify(pt.chat) : 'tdc';
-          if (!grupos.has(og)) grupos.set(og, []);
-          grupos.get(og).push({ n, i });
+        const node = this.index.nodes.get(ck);
+        if (!node) continue;
+        if (node.type === 'dir') { walk(ck); continue; }
+        (node.parts || []).forEach((partIndex, i) => {
+          if (partIndex.chat && partIndex.chat.type === 'channel' && String(partIndex.chat.id) === String(ref.id)) return;
+          const origin = partIndex.chat ? JSON.stringify(partIndex.chat) : 'tdc';
+          if (!grupos.has(origin)) grupos.set(origin, []);
+          grupos.get(origin).push({ n: node, i });
         });
       }
     };
     walk(keyOf(top));
+
     let movidos = 0;
-    for (const [og, itens] of grupos) {
-      const de = og === 'tdc' ? null : JSON.parse(og);
+    let pendentes = 0;
+    for (const [origin, itens] of grupos) {
+      const de = origin === 'tdc' ? null : JSON.parse(origin);
       for (let a = 0; a < itens.length; a += 100) {
         const lote = itens.slice(a, a + 100);
         let novos;
-        try { novos = await this.tg.encaminhar(de, lote.map((x) => x.n.parts[x.i].msgId), ref); }
-        catch (x) { this.log('Could not move files into the folder channel:', x.errorMessage || x.message); continue; }
-        const antigos = [];
-        lote.forEach((x, j) => {
-          if (!novos[j]) return;
-          const velho = x.n.parts[x.i];
-          antigos.push(velho);
-          x.n.parts[x.i] = { ...velho, msgId: novos[j], chat: ref, dono: true };
-          movidos++;
+        try {
+          novos = await this.tg.encaminhar(de, lote.map((x) => x.n.parts[x.i].msgId), ref);
+        } catch (error) {
+          pendentes += lote.length;
+          this.log('Could not move files into the folder channel:', error.errorMessage || error.message);
+          continue;
+        }
+
+        const atualizados = [];
+        lote.forEach((item, j) => {
+          const newId = novos && novos[j];
+          if (!Number.isInteger(newId)) {
+            pendentes++;
+            return;
+          }
+          const antigo = item.n.parts[item.i];
+          const novo = { ...antigo, msgId: newId, chat: ref, dono: true };
+          item.n.parts[item.i] = novo;
+          atualizados.push({ item, antigo, novo });
         });
+
+        if (!atualizados.length) continue;
+
         this.index.changed();
-        await this.e.apagarOrfas(antigos);
+        try {
+          // Persist the new Telegram references before deleting any old message.
+          this.index.saveNow();
+        } catch (error) {
+          for (const update of atualizados) update.item.n.parts[update.item.i] = update.antigo;
+          this.index.changed();
+          pendentes += atualizados.length;
+          this.log('Could not persist folder relocation; old messages were kept:', error.message);
+          continue;
+        }
+
+        movidos += atualizados.length;
+        const antigos = atualizados.map((update) => update.antigo);
+        try { await this.e.apagarOrfas(antigos); }
+        catch (error) { this.log('Could not delete old forwarded messages:', error.message); }
       }
     }
-    if (movidos) this.log(`${movidos} file(s) stored in the channel of folder ${top}.`);
-  }
 
+    if (movidos) this.log(movidos + ' file(s) stored in the channel of folder ' + top + '.');
+    if (pendentes) {
+      this.log('Folder ' + top + ' still has ' + pendentes + ' file part(s) outside its channel; retry scheduled.');
+      this.pendentes.add(top);
+    }
+    return pendentes === 0;
+  }
   // ---------- canais criados no celular ----------
   /** Procura canais privados seus: novos viram pasta; renomeados renomeiam a pasta; apagados somem da unidade. */
   async detectar() {
