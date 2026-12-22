@@ -217,4 +217,10 @@ class Mounter {
   }
 }
 
-module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo };
+if (process.platform === 'darwin') {
+  // macOS: monta numa pasta com `rclone nfsmount` (src/mount-mac.js); não há WinFsp nem letras.
+  const { MounterMac } = require('./mount-mac');
+  module.exports = { Mounter: MounterMac, winfspInstalled: () => true, freeLetters: async () => [], driveExists: async () => false, limparCacheAntigo };
+} else {
+  module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo };
+}

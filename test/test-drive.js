@@ -55,11 +55,13 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
 
   // 2) montagem real
   const letter = (await freeLetters()).reverse()[0];
-  const mounter = new Mounter({ rclonePath: path.join(__dirname, '..', 'vendor', 'rclone.exe'), cacheDir: path.join(base, 'cache'), log: (...a) => console.log(...a) });
+  const MAC = process.platform === 'darwin';
+  // macOS: monta numa pasta temporária (src/mount-mac.js), não em ~/Tele2Drive
+  const mounter = new Mounter({ rclonePath: path.join(__dirname, '..', 'vendor', MAC ? 'rclone' : 'rclone.exe'), cacheDir: path.join(base, 'cache'), log: (...a) => console.log(...a), pasta: path.join(base, 'montagem') });
   const m = await mounter.mount({ letter, port, token, label: 'TeleDiscoTeste', cacheSizeGB: 1 });
   console.log('montado', m);
   try {
-    const root = `${letter}:\\`;
+    const root = m.caminho || `${letter}:\\`;
     const ls = await fsp.readdir(root);
     assert.deepStrictEqual(ls, ['Pasta A']);
     const got = await fsp.readFile(path.join(root, 'Pasta A', 'renomeado.bin'));
@@ -90,8 +92,11 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
     for (let i = 0; i < 40 && index.get('/Nova Pasta'); i++) await sleep(500);
     assert.ok(!index.get('/Nova Pasta'), 'apagar pasta falhou');
     console.log('OK: apagar pasta; mensagens apagadas:', storage.deleted.length);
-    assert.ok(!fs.existsSync(path.join(base, 'temp')), 'envio direto não pode criar pasta temporária');
-    const cacheBytes = fs.existsSync(path.join(base, 'cache')) ? fs.readdirSync(path.join(base, 'cache'), { recursive: true }).map((f) => { try { const st = fs.statSync(path.join(base, 'cache', f)); return st.isFile() ? st.size : 0; } catch { return 0; } }).reduce((a, b) => a + b, 0) : 0;
+    if (!MAC) assert.ok(!fs.existsSync(path.join(base, 'temp')), 'envio direto não pode criar pasta temporária');
+    // macOS: o NFS do rclone grava pelo cache; o arquivo sai dele ~10-40 s depois de enviado
+    const bytesCache = () => (fs.existsSync(path.join(base, 'cache', 'vfs')) ? fs.readdirSync(path.join(base, 'cache', 'vfs'), { recursive: true }).map((f) => { try { const st = fs.statSync(path.join(base, 'cache', 'vfs', f)); return st.isFile() ? st.size : 0; } catch { return 0; } }).reduce((a, b) => a + b, 0) : 0);
+    if (MAC) for (let i = 0; i < 120 && bytesCache() > 0; i++) await sleep(500);
+    const cacheBytes = MAC ? bytesCache() : fs.existsSync(path.join(base, 'cache')) ? fs.readdirSync(path.join(base, 'cache'), { recursive: true }).map((f) => { try { const st = fs.statSync(path.join(base, 'cache', f)); return st.isFile() ? st.size : 0; } catch { return 0; } }).reduce((a, b) => a + b, 0) : 0;
     assert.strictEqual(cacheBytes, 0, 'modo direto não pode guardar cache no disco');
     console.log('OK: nada gravado no disco local (sem temp e sem cache)');
   } finally {

@@ -178,6 +178,10 @@ Windows mode, limited to 50 MB per file.
 
 Requires **Node.js 20+** and Windows.
 
+**macOS:** the app also runs on macOS (the drive is the folder `~/Tele2Drive`, mounted with
+`rclone nfsmount`, no macFUSE needed). See [MACOS.md](MACOS.md) for the differences, running and
+building.
+
 ```bash
 git clone https://github.com/dimzfrantic/tele2drive.git
 cd tele2drive

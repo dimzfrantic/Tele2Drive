@@ -13,7 +13,9 @@
     "dist": "npm run dist:personal && npm run dist:public",
     "clean": "node build/limpar.js",
     "dist:personal": "node build/limpar-dist.js && electron-builder --win nsis portable && node build/limpar-dist.js && node build/limpar.js",
-    "dist:public": "node build/limpar-dist.js && electron-builder --win nsis portable --config build/public.config.js && node build/limpar-dist.js && node build/limpar.js"
+    "dist:public": "node build/limpar-dist.js && electron-builder --win nsis portable --config build/public.config.js && node build/limpar-dist.js && node build/limpar.js",
+    "start:mac": "electron .",
+    "dist:mac": "electron-builder --mac dmg zip"
   },
   "build": {
     "appId": "com.dimzfrantic.tele2drive",
@@ -32,6 +34,7 @@
         "to": "vendor",
         "filter": [
           "rclone.exe",
+          "rclone",
           "winfsp.msi",
           "LICENSE*"
         ]
@@ -61,6 +64,17 @@
     },
     "portable": {
       "artifactName": "Tele2Drive-${version}-portable.${ext}"
+    },
+    "mac": {
+      "icon": "assets/icon.png",
+      "category": "public.app-category.utilities",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "identity": null,
+      "minimumSystemVersion": "13.0",
+      "artifactName": "Tele2Drive-${version}-mac-${arch}.${ext}"
     }
   },
   "dependencies": {

@@ -81,10 +81,11 @@ function render(s) {
   }
 
   // drive panel
+  if (s.plataforma === 'darwin') ajustarMac();
   const m = s.mounted;
   $('disco').classList.toggle('montado', !!m);
-  $('discoTitulo').textContent = m ? `Tele2Drive (${m.letter}:)` : 'Tele2Drive';
-  $('discoSub').textContent = m ? 'Mounted — open it in File Explorer like a normal drive' : (logado ? 'Ready to mount' : 'Disconnected');
+  $('discoTitulo').textContent = m ? `Tele2Drive (${m.caminho ? m.caminho.replace(/^\/Users\/[^/]+/, '~') : m.letter + ':'})` : 'Tele2Drive';
+  $('discoSub').textContent = m ? `Mounted — open it in ${GERENCIADOR} like a normal drive` : (logado ? 'Ready to mount' : 'Disconnected');
   $('discoUso').textContent = `${fmt(s.stats.bytes)} used · unlimited space`;
   $('btMontar').classList.toggle('oculto', !!m);
   $('btAbrir').classList.toggle('oculto', !m);
@@ -181,9 +182,33 @@ for (const [inp, bt] of [['tel', 'btCodigo'], ['cod', 'btEntrar'], ['senha', 'bt
   $(inp).addEventListener('keydown', (e) => { if (e.key === 'Enter') $(bt).click(); });
 }
 
+// macOS: textos e opções que só fazem sentido no Windows (letra, WinFsp, miniaturas pelo PowerShell)
+let GERENCIADOR = 'File Explorer';
+let macAjustado = false;
+function ajustarMac() {
+  if (macAjustado) return;
+  macAjustado = true;
+  GERENCIADOR = 'Finder';
+  const letra = $('letra').closest('label'); if (letra) letra.classList.add('oculto');
+  $('btAbrir').textContent = 'Open in Finder';
+  const auto = $('optAutoStart').closest('label');
+  if (auto) auto.lastChild.textContent = ' Start at login (hidden, in the menu bar)';
+  const direto = document.querySelector('input[name="modoEnvio"][value="direto"]');
+  const dica = direto && direto.closest('label').querySelector('small');
+  if (dica) dica.textContent = 'On macOS each file passes through a small local cache (needed by the drive) and goes to Telegram right after the copy; the cache empties itself.';
+  // pré-carregamento de miniaturas: o Finder faz isso sozinho (Quick Look)
+  const mini = $('optMiniaturas').closest('label');
+  if (mini) {
+    for (let el = mini.previousElementSibling; el && el.tagName === 'H2'; el = null) el.classList.add('oculto');
+    for (let el = mini.nextElementSibling; el && el.tagName === 'P'; el = el.nextElementSibling) el.classList.add('oculto');
+    mini.classList.add('oculto');
+  }
+  document.querySelectorAll('.dica').forEach((d) => { d.innerHTML = d.innerHTML.replace(/drive C:/g, 'the startup disk').replace(/ \(e\.g\. D:\)/g, '').replace(/what Windows uses/g, 'what Finder uses'); });
+}
+
 $('btMontar').onclick = async () => {
   toast('Mounting the drive...');
-  if (await chamar($('btMontar'), 'montar', $('letra').value)) toast('Drive mounted! Open File Explorer.');
+  if (await chamar($('btMontar'), 'montar', $('letra').value)) toast(`Drive mounted! Open ${GERENCIADOR}.`);
 };
 $('btAbrir').onclick = () => api.abrirUnidade();
 $('btOutraConta').onclick = () => { qrPedido = false; api.pararReconexao(); };
