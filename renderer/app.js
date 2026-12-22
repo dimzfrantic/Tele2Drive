@@ -2,6 +2,7 @@
 const $ = (id) => document.getElementById(id);
 const api = window.api;
 let estado = null;
+const sPlatformPasta = () => !!(estado && (estado.platform === 'darwin' || estado.platform === 'linux'));
 let telaAtual = 'unidade';
 let aba = 'qr';
 let qrPedido = false;
@@ -83,12 +84,15 @@ function render(s) {
   // drive panel
   const m = s.mounted;
   $('disco').classList.toggle('montado', !!m);
-  $('discoTitulo').textContent = m ? `Tele2Drive (${m.letter}:)` : 'Tele2Drive';
-  $('discoSub').textContent = m ? 'Mounted — open it in File Explorer like a normal drive' : (logado ? 'Ready to mount' : 'Disconnected');
+  const pasta = s.platform === 'darwin' || s.platform === 'linux';
+  $('discoTitulo').textContent = m ? (pasta ? 'Tele2Drive' : `Tele2Drive (${m.letter}:)`) : 'Tele2Drive';
+  $('discoSub').textContent = m ? (pasta ? `Mounted at ${m.path || s.mountPoint}` : 'Mounted — open it in File Explorer like a normal drive') : (logado ? 'Ready to mount' : 'Disconnected');
   $('discoUso').textContent = `${fmt(s.stats.bytes)} used · unlimited space`;
   $('btMontar').classList.toggle('oculto', !!m);
   $('btAbrir').classList.toggle('oculto', !m);
   $('btDesmontar').classList.toggle('oculto', !m);
+  $('letra').closest('label').classList.toggle('oculto', pasta);
+  $('btAbrir').textContent = s.platform === 'darwin' ? 'Open in Finder' : pasta ? 'Open folder' : 'Open in Explorer';
   $('letra').disabled = !!m;
   const sel = $('letra');
   const letras = [...new Set([...(m ? [m.letter] : []), ...s.freeLetters])].sort();
@@ -101,8 +105,8 @@ function render(s) {
   $('nArq').textContent = s.stats.files.toLocaleString('en-US');
   $('nPastas').textContent = s.stats.dirs.toLocaleString('en-US');
   $('nUso').textContent = fmt(s.stats.bytes);
-  $('nModo').textContent = m ? (m.mode === 'rclone' ? 'Full' : 'Native') : '—';
-  $('avisoWinfsp').classList.toggle('oculto', s.winfsp);
+  $('nModo').textContent = m ? (m.mode === 'nfs' ? 'Finder' : m.mode === 'rclone' ? 'Full' : 'Native') : '—';
+  $('avisoWinfsp').classList.toggle('oculto', pasta || s.winfsp);
   if (s.channel) $('nomeCanal').textContent = s.channel.title;
   const mi = s.miniaturas;
   $('infoMiniaturas').textContent = !mi || !mi.ligado ? 'Off.' : !s.mounted ? 'Starts when the drive is mounted.'
@@ -183,7 +187,7 @@ for (const [inp, bt] of [['tel', 'btCodigo'], ['cod', 'btEntrar'], ['senha', 'bt
 
 $('btMontar').onclick = async () => {
   toast('Mounting the drive...');
-  if (await chamar($('btMontar'), 'montar', $('letra').value)) toast('Drive mounted! Open File Explorer.');
+  if (await chamar($('btMontar'), 'montar', sPlatformPasta() ? undefined : $('letra').value)) toast(sPlatformPasta() ? 'Mounted! Open the Tele2Drive folder.' : 'Drive mounted! Open File Explorer.');
 };
 $('btAbrir').onclick = () => api.abrirUnidade();
 $('btOutraConta').onclick = () => { qrPedido = false; api.pararReconexao(); };

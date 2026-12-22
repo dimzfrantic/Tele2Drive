@@ -10,6 +10,7 @@ dados/
 TeleDisco-dados/
 
 # binários de apoio (baixar: veja "Compilar a partir do código" no README)
+vendor/rclone
 vendor/rclone.exe
 vendor/winfsp.msi
 
