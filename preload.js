@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('api', {
   opcoes: call('opcoes'),
   salvarOpcoes: call('salvarOpcoes'),
   escolherPastaCache: call('escolherPastaCache'),
+  escolherPontoMontagem: call('escolherPontoMontagem'),
   validarChaveApi: call('validarChaveApi'),
   salvarChaveApi: call('salvarChaveApi'),
   limparChaveApi: call('limparChaveApi'),

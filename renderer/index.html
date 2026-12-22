@@ -96,7 +96,8 @@
         <small id="discoUso">∞ free</small>
       </div>
       <div class="disco-acoes">
-        <label class="letra">Letter<select id="letra"></select></label>
+        <label class="letra" id="lblLetra">Letter<select id="letra"></select></label>
+        <button class="sec oculto" id="btPontoMontagem" title="Choose mount folder"></button>
         <button class="prim" id="btMontar">Mount drive</button>
         <button class="sec oculto" id="btAbrir">Open in Explorer</button>
         <button class="sec oculto" id="btDesmontar">Unmount</button>
@@ -115,7 +116,7 @@
       <div id="atividade" class="atividade"><p class="vazio">No transfers right now.</p></div>
     </div>
     <div class="aviso oculto" id="avisoWinfsp">
-      <span>The <b>WinFsp</b> component is missing: without it the drive only accepts files up to 50 MB. It ships with Tele2Drive, just install it (Windows will ask for permission).</span>
+      <span id="txtAvisoWinfsp">The <b>WinFsp</b> component is missing: without it the drive only accepts files up to 50 MB. It ships with Tele2Drive, just install it (Windows will ask for permission).</span>
       <button class="prim" id="btWinfsp">Install WinFsp</button>
     </div>
   </section>
