@@ -6,13 +6,15 @@ const crypto = require('crypto');
 const { IndexStore } = require('./index-store');
 const { TelegramStorage } = require('./telegram');
 const { DriveServer } = require('./webdav');
-const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo } = require('./mount');
+const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo, DEFAULT_MOUNT } = require('./mount');
 const { lerChaveEmbutida } = require('./chave-api');
 const QRCode = require('qrcode');
 const { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal } = require('./sync');
 const { Pastas } = require('./pastas');
 const { Miniaturas } = require('./miniaturas');
 const cifra = require('./cifra');
+const cacheTresor = require('./cache-tresor');
+const { idiomaDe, formatLogTime, traduzLog } = require('./i18n');
 
 function normalizaTelefone(p) {
   let s = String(p || '').trim();
@@ -23,6 +25,20 @@ function normalizaTelefone(p) {
 }
 
 const comTempo = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), ms))]);
+const TEILEN_MAX = 2 * 1024 * 1024 * 1024;
+
+/** Wandelt einen Finder-Pfad auf dem eingebundenen Laufwerk in einen Index-Pfad um. */
+function laufwerkRelativ(absPfad, mountPunkt) {
+  if (!mountPunkt) throw new Error('Mount the drive first.');
+  const mount = path.resolve(String(mountPunkt));
+  const abs = path.resolve(String(absPfad || ''));
+  const prefix = mount.endsWith(path.sep) ? mount : mount + path.sep;
+  if (abs !== mount && !abs.startsWith(prefix)) throw new Error('Choose a file from the Tele2Drive volume.');
+  let rel = abs.slice(mount.length).replace(/\\/g, '/');
+  if (!rel.startsWith('/')) rel = '/' + rel;
+  if (rel === '/') throw new Error('Choose a file, not a folder.');
+  return rel;
+}
 
 class Engine {
   /**
@@ -38,7 +54,9 @@ class Engine {
     this.saveConfig = saveConfig || (() => {});
     this.logLines = [];
     this.log = (...a) => {
-      const line = `[${new Date().toLocaleTimeString('en-US')}] ` + a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ');
+      const idioma = idiomaDe(this.config.idioma);
+      const corpo = traduzLog(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '), idioma);
+      const line = `[${formatLogTime(new Date(), idioma)}] ` + corpo;
       this.logLines.push(line); if (this.logLines.length > 300) this.logLines.shift();
       if (log) log(line);
       this._emit();
@@ -48,17 +66,16 @@ class Engine {
     this.index = new IndexStore(path.join(dataDir, 'indice.json'));
     this.server = null;
     this.mounter = new Mounter({ rclonePath, cacheDir: path.join(this._pastaCache(), 'cache'), log: this.log });
-    this.mounter.onUnexpectedExit = () => { this.miniaturas.parar(); this._pararFilaRclone(); this.log('The drive was unmounted unexpectedly.'); this._emit(); };
-    this.miniaturas = new Miniaturas({ dir: dataDir, index: this.index, letra: () => (this.mounter.mode === 'rclone' ? this.mounter.letter : null), log: this.log, onChange: () => this._emit() });
+    this.mounter.onUnexpectedExit = () => { this.miniaturas.parar(); this.log('The drive was unmounted unexpectedly.'); this._emit(); };
+    this.miniaturas = new Miniaturas({ dir: dataDir, index: this.index, raiz: () => (this.mounter.mountPoint || null), log: this.log, onChange: () => this._emit() });
     this.user = null;
     // reconectando | desconectado | aguardando-qr | aguardando-codigo | aguardando-senha | conectado | montado
     this.status = this.config.session && this._api() ? 'reconectando' : 'desconectado';
     this._backupTimer = null;
     this._backingUp = false;
-    this._filaRclone = [];
-    this._filaTimer = null;
     this.index.onChange = () => { this._scheduleBackup(); this._emit(); };
     this.pastas = new Pastas(this);
+    this._cacheTresorWurzel = null;
   }
 
   /** Onde ficam os caches (padrão: pasta de dados; a pessoa pode escolher outro disco em Opções). */
@@ -80,8 +97,10 @@ class Engine {
       phone: this._phone || '',
       qr: this.qr,
       channel: this.config.channel ? { title: this.config.channel.title } : null,
-      mounted: this.mounter.letter ? { letter: this.mounter.letter, mode: this.mounter.mode } : null,
-      letter: this.config.letter || 'T',
+      mounted: this.mounter.mountPoint ? { letter: this.mounter.mountPoint, path: this.mounter.mountPoint, mode: this.mounter.mode } : null,
+      letter: this.config.mountPoint || this.config.letter || DEFAULT_MOUNT,
+      mountPoint: this.config.mountPoint || DEFAULT_MOUNT,
+      volumeLabel: this.aktuellerLaufwerksname(),
       cacheSizeGB: this.config.cacheSizeGB || 10,
       modoEnvio: this.config.modoEnvio === 'cache' ? 'cache' : 'direto',
       pastaCache: this._pastaCache(),
@@ -94,9 +113,11 @@ class Engine {
       activity: this._atividadeVisivel(),
       log: this.logLines.slice(-80),
       dataDir: this.dataDir,
+      idioma: idiomaDe(this.config.idioma),
+      logDatei: path.join(this.dataDir, 'registro.log'),
       sync: this._syncInfo(),
       previas: this.tg && this.tg.previas ? this.tg.previas.info() : null,
-      miniaturas: { ...this.miniaturas.info(), ligado: this.config.miniaturas !== false },
+      miniaturas: { ...this.miniaturas.info(), ligado: this.config.miniaturas === true },
     };
   }
 
@@ -107,73 +128,7 @@ class Engine {
   _atividadeVisivel() {
     if (!this.server) return [];
     const mini = this.miniaturas.atual ? this.miniaturas.atual.split('/').pop() : null;
-    const lista = [...this.server.active.values()]
-      .filter((a) => a.type !== 'baixando' || (a.name !== mini && a.done >= 8 * 1024 * 1024))
-      // plain objects only: the renderer gets this over IPC and a function would break the clone
-      .map((a) => ({ id: a.id, type: a.type, name: a.name, done: a.done, total: a.total, cancelavel: typeof a.cancelar === 'function' }));
-    // Cache mode: files rclone still holds in its disk cache (waiting for write-back or retrying).
-    // The one being uploaded right now is already in server.active above, so skip it here.
-    const emVoo = new Set([...this.server.active.values()].filter((a) => a.type === 'enviando' && a.path).map((a) => a.path));
-    for (const q of this._filaRclone || []) {
-      if (q.uploading || emVoo.has('/' + q.name)) continue;
-      lista.push({ id: `rc:${q.name}`, type: 'enviando', name: q.name, done: 0, total: q.size, cancelavel: true });
-    }
-    return lista;
-  }
-
-  /** Cancels an upload shown in the Transfers card (direct upload, or a file queued in rclone's cache). */
-  async cancelarTransferencia(id) {
-    if (typeof id === 'string' && id.startsWith('rc:')) return this._cancelarNaFilaRclone(id.slice(3));
-    const t = this.server && this.server.active.get(id);
-    if (!t || typeof t.cancelar !== 'function') return false;
-    t.cancelar();
-    // Cache mode: the PUT in flight comes from rclone's write-back. Aborting it alone would only make
-    // rclone retry, so drop the cached file too; one click cancels the upload for good.
-    if (this.config.modoEnvio === 'cache' && this.mounter.rc && t.path) {
-      try {
-        await this.mounter.cancelarPendente(t.path.replace(/^\//, ''));
-        this.log('Upload cancelled:', t.path);
-      } catch (e) { this.log('Could not cancel', t.path, '-', e.message); }
-      setTimeout(() => { this._atualizarFilaRclone(); }, 300);
-    }
-    return true;
-  }
-
-  /** Cache mode: abort an in-flight PUT for this path, then drop the file from the rclone cache. */
-  async _cancelarNaFilaRclone(nome) {
-    if (this.server) {
-      for (const t of this.server.active.values()) {
-        if (t.type === 'enviando' && t.path === '/' + nome && typeof t.cancelar === 'function') t.cancelar();
-      }
-    }
-    try {
-      await this.mounter.cancelarPendente(nome);
-    } catch (e) {
-      this.log('Could not cancel', nome, '-', e.message);
-      return false;
-    }
-    this.log('Upload cancelled:', nome);
-    setTimeout(() => { this._atualizarFilaRclone(); }, 300);
-    return true;
-  }
-
-  async _atualizarFilaRclone() {
-    if (!this.mounter.rc) { this._filaRclone = []; return; }
-    try { this._filaRclone = await this.mounter.filaRclone(); } catch { this._filaRclone = []; }
-    this._emit();
-  }
-
-  _iniciarFilaRclone() {
-    this._pararFilaRclone();
-    if (!this.mounter.rc) return;
-    this._atualizarFilaRclone();
-    this._filaTimer = setInterval(() => { this._atualizarFilaRclone(); }, 2000);
-    if (this._filaTimer.unref) this._filaTimer.unref();
-  }
-
-  _pararFilaRclone() {
-    if (this._filaTimer) { clearInterval(this._filaTimer); this._filaTimer = null; }
-    this._filaRclone = [];
+    return [...this.server.active.values()].filter((a) => a.type !== 'baixando' || (a.name !== mini && a.done >= 8 * 1024 * 1024));
   }
 
   _newClient(session) {
@@ -181,7 +136,7 @@ class Engine {
     const k = this._api();
     if (!k) throw new Error('App key not configured.');
     const lim = this._limitePrevias();
-    this.tg = new TelegramStorage({ apiId: k.apiId, apiHash: k.apiHash, session: session === undefined ? this.config.session : session, log: this.log, cacheDir: lim > 0 ? path.join(this._pastaCache(), 'previas') : null });
+    this.tg = new TelegramStorage({ apiId: k.apiId, apiHash: k.apiHash, session: session === undefined ? this.config.session : session, log: this.log, cacheDir: lim > 0 ? path.join(this._pastaCache(), 'previas') : null, proxy: this.config.proxy });
     if (this.tg.previas) this.tg.previas.limite = lim * 1024 * 1024;
     this._carregarChave();
   }
@@ -227,6 +182,7 @@ class Engine {
     this.config.cifrar = true;
     this.saveConfig(this.config);
     this.log('Encryption on: the next uploaded files are encrypted.');
+    await this._cacheNeuEinbinden();
     this._emit();
     return this._cifraInfo();
   }
@@ -240,11 +196,12 @@ class Engine {
   }
 
   /** Outro computador: digita a senha para abrir os arquivos cifrados. */
-  desbloquearCifra(senha) {
+  async desbloquearCifra(senha) {
     if (!this.index.meta.cifra) throw new Error('No encrypted files in this account.');
     this._guardarChave(cifra.abrirCofre(this.index.meta.cifra, senha));
     this.saveConfig(this.config);
     this.log('Encryption password accepted: the encrypted files open on this computer now.');
+    await this._cacheNeuEinbinden();
     this._emit();
     return this._cifraInfo();
   }
@@ -269,9 +226,22 @@ class Engine {
 
   /** Which app key this install uses: one the user typed in, or the one embedded in the build. */
   apiKeySource() {
-    if (this.config.apiId && this.config.apiHash) return { source: 'user', apiId: String(this.config.apiId) };
-    const k = lerChaveEmbutida();
-    return k ? { source: 'builtin', apiId: String(k.apiId) } : { source: 'none', apiId: null };
+    const eigen = !!(this.config.apiId && this.config.apiHash);
+    const k = eigen ? { apiId: this.config.apiId, apiHash: this.config.apiHash } : lerChaveEmbutida();
+    if (!k) return { source: 'none', apiId: null, hashGesetzt: false, hashEnde: '' };
+    const hash = String(k.apiHash || '');
+    return {
+      source: eigen ? 'user' : 'builtin',
+      apiId: String(k.apiId),
+      hashGesetzt: hash.length === 32,
+      hashEnde: hash.length >= 4 ? hash.slice(-4) : '',
+    };
+  }
+
+  /** Full api_hash of the key in use. Only for a caller that already asked the Mac to authenticate. */
+  apiHashKlar() {
+    const k = this._api();
+    return k && k.apiHash ? String(k.apiHash) : '';
   }
 
   /**
@@ -665,22 +635,56 @@ class Engine {
 
   async mount(letter) {
     if (!this.server) throw new Error('Sign in to Telegram first.');
-    if (this.mounter.letter) return this.state();
-    if (letter) { this.config.letter = letter; this.saveConfig(this.config); }
-    else {
-      // automático: usa a letra salva (padrão T) ou a primeira livre a partir do fim
-      const livres = await freeLetters();
-      const pref = this.config.letter || 'T';
-      if (!livres.includes(pref) && livres.length) { this.config.letter = livres.includes('T') ? 'T' : livres[livres.length - 1]; this.saveConfig(this.config); }
+    if (this.mounter.mountPoint) return this.state();
+    const alvo = letter || this.config.mountPoint || DEFAULT_MOUNT;
+    this.config.mountPoint = alvo;
+    this.saveConfig(this.config);
+    await this._cacheVorbereiten();
+    let r;
+    try {
+      r = await this.mounter.mount({ mountPoint: alvo, port: this.server.port, token: this.token, label: path.basename(alvo) || this.aktuellerLaufwerksname() || 'Tele2Drive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache' });
+    } catch (e) {
+      await this._cacheSchliessen().catch(() => {});
+      throw e;
     }
-    const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: 'Tele2Drive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache' });
     this.status = 'montado';
-    if (r.mode === 'rclone' && this.config.miniaturas !== false) this.miniaturas.iniciar();
-    this._iniciarFilaRclone();
-    this._limparDisco(r.mode === 'rclone' && this.config.modoEnvio === 'cache');
-    this.log(`Drive ${r.letter}: mounted (${r.mode === 'rclone' ? 'full mode' : 'native mode'}).`);
+    if (this.config.miniaturas === true) this.miniaturas.iniciar();
+    this._limparDisco(this.config.modoEnvio === 'cache');
+    this.log(`Volume mounted at ${r.mountPoint} (${r.mode}).`);
     this._emit();
     return this.state();
+  }
+
+  aktuellerLaufwerksname() {
+    if (this.mounter.mountPoint) return path.basename(this.mounter.mountPoint);
+    const gespeichert = String(this.config.volumeLabel || '').replace(/\s+/g, ' ').trim();
+    return gespeichert || this.config.defaultVolumeLabel || 'Tele2Drive';
+  }
+
+  setVolumeLabel(label) {
+    const titel = String(label || '').replace(/[/:]/g, '-').replace(/\s+/g, ' ').trim().slice(0, 64);
+    this.config.volumeLabel = titel;
+    this.saveConfig(this.config);
+    this._emit();
+    return titel;
+  }
+
+  setProxy(proxy) {
+    this.config.proxy = proxy && proxy.an ? proxy : { an: false };
+    this.saveConfig(this.config);
+  }
+
+  async neuVerbindenNachProxy() {
+    const mountPunkt = this.mounter.mountPoint;
+    const warDrin = this.status === 'montado' || this.status === 'conectado' || this.status === 'reconectando';
+    if (mountPunkt) await this.unmount().catch(() => {});
+    if (this.tg) { try { await this.tg.disconnect(); } catch {} }
+    if (warDrin && this.config.session) {
+      await this.resume();
+      if (mountPunkt && (this.status === 'conectado' || this.status === 'montado')) await this.mount(mountPunkt);
+    } else {
+      this._emit();
+    }
   }
 
   /** Libera espaço: caches antigos do rclone e arquivos temporários de versões anteriores. */
@@ -694,7 +698,7 @@ class Engine {
         let maior = 0;
         for (const p of ps) { const st = await fs.promises.stat(path.join(d, p)).catch(() => null); if (st && st.mtimeMs > maior) { maior = st.mtimeMs; manter = p; } }
       }
-      const dirs = new Set([path.join(this.mounter.cacheDir), path.join(this.dataDir, 'cache')]);
+      const dirs = new Set([path.join(this.mounter.cacheDir), path.join(this.dataDir, 'cache'), path.join(this._pastaCache(), 'cache')]);
       let total = { apagados: 0, bytes: 0, mantidas: 0 };
       for (const d of dirs) { const r = await limparCacheAntigo(d, manter); total.apagados += r.apagados; total.bytes += r.bytes; total.mantidas += r.mantidas; }
       if (total.apagados) this.log(`Disk space freed: ${(total.bytes / 1073741824).toFixed(1)} GB of old cache deleted.`);
@@ -703,13 +707,93 @@ class Engine {
     } catch (e) { this.log('Could not clean the old cache:', e.message); }
   }
 
+  /** With the encryption key unlocked, the write cache sits on an encrypted disk image. */
+  async _cacheVorbereiten() {
+    const schluessel = this.tg && this.tg.chave;
+    const wurzel = this._pastaCache();
+    if (schluessel) {
+      const punkt = await cacheTresor.oeffnen(wurzel, schluessel, this.config.cacheSizeGB);
+      this._cacheTresorWurzel = wurzel;
+      this.mounter.cacheDir = path.join(punkt, 'cache');
+      this.log('Upload cache is on an encrypted disk image.');
+      return;
+    }
+    await this._cacheSchliessen();
+    this.mounter.cacheDir = path.join(wurzel, 'cache');
+  }
+
+  async _cacheSchliessen() {
+    const wurzel = this._cacheTresorWurzel;
+    if (!wurzel) return;
+    this._cacheTresorWurzel = null;
+    await cacheTresor.schliessen(wurzel);
+  }
+
+  async _cacheNeuEinbinden() {
+    const punkt = this.mounter.mountPoint;
+    if (!punkt) return;
+    await this.unmount();
+    await this.mount(punkt);
+  }
+
   async unmount() {
     this.miniaturas.parar();
-    this._pararFilaRclone();
     await this.mounter.unmount();
+    await this._cacheSchliessen().catch((e) => this.log('Could not close the encrypted cache:', e.message));
     if (this.status === 'montado') this.status = 'conectado';
     this.log('Drive unmounted.');
     this._emit();
+  }
+
+  _indexDatei(rel) {
+    return this.index.get(rel) || this.index.get(rel.normalize('NFC')) || this.index.get(rel.normalize('NFD'));
+  }
+
+  async _dateiNachTemp(node, dest) {
+    await fs.promises.mkdir(path.dirname(dest), { recursive: true });
+    const fh = await fs.promises.open(dest, 'w');
+    try {
+      let geschrieben = 0;
+      for (const part of node.parts || []) {
+        const size = Number(part.size) || 0;
+        if (size <= 0) continue;
+        for await (const buf of this.tg.readRange(part, 0, size - 1)) {
+          await fh.write(buf);
+          geschrieben += buf.length;
+        }
+      }
+      if (node.size && geschrieben !== node.size) throw new Error('The file could not be read completely.');
+    } finally {
+      await fh.close();
+    }
+  }
+
+  /** Liest eine Datei vom Laufwerk (über Telegram, nicht über NFS) und sendet sie an einen Nutzer. */
+  async teilen(absPfad, empfaenger) {
+    if (!this.tg || (this.status !== 'conectado' && this.status !== 'montado')) throw new Error('Sign in to Telegram first.');
+    const mount = this.mounter.mountPoint || this.config.mountPoint;
+    const rel = laufwerkRelativ(absPfad, mount);
+    const node = this._indexDatei(rel);
+    if (!node) throw new Error('File not found in the drive.');
+    if (node.type !== 'file') throw new Error('Choose a file, not a folder.');
+    if (!node.size) throw new Error('Empty files are not sent to Telegram');
+    if (node.size > TEILEN_MAX) throw new Error('This file is larger than 2 GB. Telegram cannot receive it as one message.');
+    if ((node.parts || []).some((p) => p && p.cx) && !this.tg.chave) {
+      throw new Error('This file is encrypted. Enter the encryption password in Options to open it.');
+    }
+    const peer = await this.tg.empfaengerFinden(empfaenger);
+    const tmpDir = path.join(this.dataDir, 'temp');
+    await fs.promises.mkdir(tmpDir, { recursive: true });
+    const tmp = path.join(tmpDir, 'share-' + crypto.randomBytes(8).toString('hex') + '-' + path.basename(node.path));
+    this.log(`Sharing file ${path.basename(node.path)}...`);
+    try {
+      await this._dateiNachTemp(node, tmp);
+      await this.tg.uploadFile(tmp, path.basename(node.path), '', null, peer);
+      this.log(`Shared file ${path.basename(node.path)} with ${peer.name}.`);
+      return { name: path.basename(node.path), to: peer.name };
+    } finally {
+      await fs.promises.rm(tmp, { force: true }).catch(() => {});
+    }
   }
 
   async limparPrevias() {
@@ -723,7 +807,7 @@ class Engine {
     this.config.miniaturas = !!ligado;
     this.saveConfig(this.config);
     if (!ligado) this.miniaturas.parar();
-    else if (this.mounter.mode === 'rclone') this.miniaturas.iniciar(2000);
+    else if (this.mounter.mountPoint && this.config.miniaturas === true) this.miniaturas.iniciar(2000);
     this._emit();
   }
 
@@ -751,7 +835,7 @@ class Engine {
         this.config.pastaCache = nova || undefined;
         this.mounter.cacheDir = path.join(this._pastaCache(), 'cache');
         if (this.tg && this.tg.previas) { this.tg.previas.limpar().catch(() => {}); }
-        remontar = remontar || this.config.modoEnvio === 'cache';
+        remontar = true;
         this._trocarPrevias = true;
       }
     }
@@ -772,7 +856,7 @@ class Engine {
       }
     }
     this._emit();
-    return remontar && !!this.mounter.letter;
+    return remontar && !!this.mounter.mountPoint;
   }
 
   _scheduleBackup() {
@@ -818,6 +902,7 @@ class Engine {
     this._pararTimers();
     this.miniaturas.parar();
     await this.mounter.unmount().catch(() => {});
+    await this._cacheSchliessen().catch(() => {});
     if (this.index.rev && this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; await this.backupNow().catch(() => {}); }
     try { this.index.saveNow(); } catch {}
     if (this.server) { await this.server.close(); this.server = null; }
@@ -825,4 +910,4 @@ class Engine {
   }
 }
 
-module.exports = { Engine, normalizaTelefone };
+module.exports = { Engine, normalizaTelefone, laufwerkRelativ };

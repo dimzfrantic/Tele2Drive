@@ -4,10 +4,10 @@ const { contextBridge } = require('electron');
 
 const canais = [
   'estado', 'enviarCodigo', 'entrar', 'senha', 'qrIniciar', 'qrCancelar', 'pararReconexao',
-  'limparPrevias', 'cancelarTransferencia', 'montar', 'desmontar', 'instalarWinfsp', 'abrirUnidade', 'letras', 'backup',
+  'limparPrevias', 'montar', 'volumeLabel', 'proxyLesen', 'proxySpeichern', 'desmontar', 'instalarWinfsp', 'abrirUnidade', 'dateiWaehlen', 'teilen', 'letras', 'backup',
   'conversas', 'salvarSync', 'sincronizar', 'buscarMudancas', 'reativarPasta', 'esquecerPasta',
-  'sair', 'abrirDados', 'opcoes', 'salvarOpcoes', 'escolherPastaCache', 'validarChaveApi',
-  'salvarChaveApi', 'limparChaveApi', 'cifraLigar', 'cifraDesligar', 'cifraDesbloquear', 'cifraTrocar',
+  'sair', 'abrirDados', 'lerRegistro', 'kontoWechseln', 'kontoHinzufuegen', 'kontoEntfernen', 'kontoUmbenennen', 'setIdioma', 'opcoes', 'salvarOpcoes', 'escolherPastaCache', 'validarChaveApi',
+  'salvarChaveApi', 'limparChaveApi', 'apiHashZeigen', 'cifraLigar', 'cifraDesligar', 'cifraDesbloquear', 'cifraTrocar',
   'verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao',
 ];
 

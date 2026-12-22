@@ -51,13 +51,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let baixados = [];
   const falso = (tg) => { tg._getChunk = async (part, o) => { baixados.push(o); return Buffer.alloc(Math.min(MB, part.size - o), o / MB + 1); }; tg._aquecerMensagens = async () => {}; return tg; };
   const video = { path: '/v/filme.mp4', parts: [{ msgId: 5, size: 5 * MB + 10, chat: { type: 'channel', id: '9', hash: '1' } }] };
+  const grande = { path: '/v/lang.mp4', size: 20 * MB + 10, parts: [{ msgId: 7, size: 20 * MB + 10, chat: { type: 'channel', id: '9', hash: '1' } }] };
   const ler = async (tg, pt, s, e) => { const out = []; for await (const b of tg.readRange(pt, s, e)) out.push(b); return Buffer.concat(out); };
 
   const tg1 = falso(mk());
-  tg1.preaquecer([video, { path: '/v/a.txt', parts: [{ msgId: 6, size: 100 }] }]);
-  for (let i = 0; i < 50 && (tg1._trabalhando || tg1._filaPrev.length); i++) await sleep(20);
+  tg1.preaquecer([video, grande, { path: '/v/a.txt', parts: [{ msgId: 6, size: 100 }] }]);
+  for (let i = 0; i < 80 && (tg1._trabalhando || tg1._filaPrev.length); i++) await sleep(20);
   await sleep(100);
-  assert.deepStrictEqual(baixados.sort((a, b) => a - b), [0, 5 * MB], 'abrir a pasta baixa começo e fim do vídeo (txt não)');
+  assert.deepStrictEqual(baixados.sort((a, b) => a - b), [0, 0, 5 * MB, 20 * MB], 'abrir a pasta baixa começo e fim dos vídeos, inclusive os grandes (txt não)');
 
   const tg2 = falso(mk()); // depois de reiniciar o app
   baixados = [];

@@ -20,6 +20,7 @@ class FakeTG {
   postar(ref, nome, dados, legenda, date) { const b = this._box(ref); const id = b.n++; b.msgs.set(id, { id, date: date || agora(), message: legenda || '', info: { name: nome, size: dados.length, mime: '' }, data: dados }); return id; }
   async criarCanal(t) { this.chamadasCriar++; await new Promise((r) => setTimeout(r, 20)); return this.novoCanal(t); }
   async renomearCanal(ref, t) { this.canais.get(ref.id).title = t; }
+  async apagarCanal(ref) { this.canais.delete(String(ref.id)); }
   async uploadFile(local, name, caption, onP, ref) { const d = fs.readFileSync(local); return { msgId: this.postar(ref, name, d, caption), size: d.length }; }
   novoEnvio({ nome, ref }) { const ch = []; return { escrever: async (b) => { ch.push(Buffer.from(b)); }, concluir: async (caption) => { const d = Buffer.concat(ch); return { msgId: this.postar(ref, nome, d, caption), size: d.length }; }, cancelar() {} }; }
   async deleteMessages(ids, ref) { const b = this._box(ref); ids.forEach((i) => { b.msgs.delete(i); this.apagadas.push((ref ? ref.id : 'tdc') + ':' + i); }); }
@@ -116,18 +117,13 @@ function req(port, method, p, body, headers = {}) {
   assert.ok(index.get('/Backup Celular/praia.jpg'), 'pasta acompanhou o nome do canal');
   console.log('OK: apagar e renomear pelo celular reflete na unidade');
 
-  // 7) apagar a pasta inteira: canal e mensagens ficam; não volta sozinha; dá para trazer de volta
-  const antes = canalFotos.msgs.size;
+  // 7) apagar a pasta inteira: canal some no Telegram e a pasta não volta
   await req(port, 'DELETE', '/Imagens');
-  assert.strictEqual(canalFotos.msgs.size, antes, 'apagar a pasta não apaga o canal');
+  assert.ok(!tg.canais.has(String(canalFotos.id)), 'apagar a pasta apaga o canal');
   await pa.detectar(); await pa.importar();
-  assert.ok(!index.get('/Imagens'), 'pasta tirada não volta sozinha');
-  for (const m of canalFotos.msgs.values()) m.date -= 3600; // mensagens antigas (recuperáveis)
-  pa.reativar(pa.lista().find((x) => x.path === '/Imagens').chave);
-  await pa.importar();
-  assert.ok(index.get('/Imagens/2024/c.txt'), 'volta no mesmo caminho (subpasta)');
-  assert.ok(index.get('/Imagens/a.jpg') && index.get('/Imagens/solto.txt'));
-  console.log('OK: apagar a pasta preserva o canal e dá para trazer de volta');
+  assert.ok(!index.get('/Imagens'), 'pasta apagada não volta sozinha');
+  assert.ok(!pa.lista().some((x) => x.path === '/Imagens'), 'entrada some da lista');
+  console.log('OK: apagar a pasta apaga o canal e a pasta não volta');
 
   // 8) canal apagado no Telegram -> pasta sai da unidade e da lista
   tg.canais.delete(cel.id);
@@ -136,35 +132,38 @@ function req(port, method, p, body, headers = {}) {
   assert.ok(!pa.lista().some((x) => x.path === '/Backup Celular'), 'entrada sai da lista de pastas');
   console.log('OK: canal apagado no Telegram some da unidade e da lista');
 
-  // 8b) pasta já tirada da unidade (off) e depois o canal apagado -> também sai da lista
+  // 8b) se o canal não puder ser apagado, a pasta fica fora da unidade e pode voltar
   const extra = tg.novoCanal('Extra');
   tg.postar(extra, 'a.txt', Buffer.from('A'));
   await pa.detectar(); await pa.importar();
   assert.ok(index.get('/Extra/a.txt'), 'canal novo virou pasta com arquivo');
+  const apagarOk = tg.apagarCanal.bind(tg);
+  tg.apagarCanal = async () => { throw new Error('telegram down'); };
   await req(port, 'DELETE', '/Extra');
-  assert.ok(pa.lista().some((x) => x.path === '/Extra' && x.off), 'pasta aparece como fora da unidade');
-  tg.canais.delete(String(extra.id));
-  await pa.detectar();
-  assert.ok(!pa.lista().some((x) => x.path === '/Extra'), 'canal apagado tira a pasta da lista mesmo com ela fora da unidade');
-  console.log('OK: pasta fora da unidade cujo canal foi apagado sai da lista');
+  tg.apagarCanal = apagarOk;
+  assert.ok(tg.canais.has(String(extra.id)), 'canal permanece se o apagar falhar');
+  assert.ok(pa.lista().some((x) => x.path === '/Extra' && x.off && x.falhaApagar), 'pasta aparece como fora da unidade porque o canal não pôde ser apagado');
+  pa.reativar(pa.lista().find((x) => x.path === '/Extra').chave);
+  await pa.importar();
+  assert.ok(index.get('/Extra/a.txt'), 'pasta volta se o canal ainda existe');
+  console.log('OK: falha ao apagar o canal mantém a pasta recuperável');
 
-  // 8c) "Remove from list": tira a entrada sem tocar no canal
+  // 8c) depois de apagar a pasta, o canal não recria a pasta
   const alvo = tg.novoCanal('Descartavel');
   tg.postar(alvo, 'x.txt', Buffer.from('X'));
   await pa.detectar(); await pa.importar();
-  const chaveAlvo = pa.lista().find((x) => x.path === '/Descartavel').chave;
-  const msgsAntes = tg.canais.get(String(alvo.id)).msgs.size;
   await req(port, 'DELETE', '/Descartavel');
-  pa.esquecer(chaveAlvo);
+  assert.ok(!tg.canais.has(String(alvo.id)), 'canal apagado junto com a pasta');
+  await pa.detectar(); await pa.importar();
+  assert.ok(!index.get('/Descartavel'), 'pasta não volta depois de apagar');
   assert.ok(!pa.lista().some((x) => x.path === '/Descartavel'), 'entrada sai da lista');
-  assert.strictEqual(tg.canais.get(String(alvo.id)).msgs.size, msgsAntes, 'mensagens do canal intactas');
-  console.log('OK: remover da lista não toca no canal');
+  console.log('OK: pasta apagada não volta pelo canal');
 
   // 9) outro computador: as pastas vão junto na mesclagem
   const base = { rev: 1, nodes: [], meta: {} };
   const local = index.toJSON();
   const r = mesclarIndices(base, { rev: 1, nodes: [], meta: {} }, local);
-  assert.ok(Object.values(r.json.meta.pastas).some((e) => e.title === 'Imagens'));
+  assert.ok(Object.values(r.json.meta.pastas).some((e) => e.title === 'Extra'));
   console.log('OK: pastas-canal vão para os outros computadores');
 
   // 10) reading a root file whose Telegram message was deleted removes it from index + records tombstone

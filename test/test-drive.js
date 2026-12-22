@@ -1,16 +1,15 @@
 'use strict';
-// Teste de ponta a ponta SEM Telegram: armazenamento falso em pasta local,
-// servidor WebDAV real e montagem real com rclone + WinFsp.
-// Uso: node test/test-drive.js
+// End-to-end test WITHOUT Telegram: fake local storage, real WebDAV server,
+// and a real mount with rclone nfsmount on macOS.
 const fs = require('fs');
-const fsp = fs.promises; // na unidade montada use SEMPRE async: o mesmo processo serve os arquivos
+const fsp = fs.promises; // on the mounted volume always use async: this process serves the files
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const assert = require('assert');
 const { IndexStore } = require('../src/index-store');
 const { DriveServer } = require('../src/webdav');
-const { Mounter, freeLetters } = require('../src/mount');
+const { Mounter } = require('../src/mount');
 
 class FakeStorage {
   constructor(dir) { this.dir = dir; this.n = 1; this.uploads = 0; this.deleted = []; fs.mkdirSync(dir, { recursive: true }); }
@@ -32,7 +31,6 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
   const port = await server.listen(0);
   console.log('servidor na porta', port);
 
-  // 1) testes HTTP diretos
   const H = { Authorization: `Bearer ${token}` };
   let r = await fetch(`http://127.0.0.1:${port}/`, { method: 'PROPFIND', headers: { ...H, Depth: '1' } });
   assert.strictEqual(r.status, 207);
@@ -53,25 +51,24 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
   assert.strictEqual(storage.uploads, 1, 'mover não pode reenviar');
   console.log('OK: HTTP (PROPFIND, MKCOL, PUT, Range, MOVE, token)');
 
-  // 2) montagem real
-  const letter = (await freeLetters()).reverse()[0];
-  const mounter = new Mounter({ rclonePath: path.join(__dirname, '..', 'vendor', 'rclone.exe'), cacheDir: path.join(base, 'cache'), log: (...a) => console.log(...a) });
-  const m = await mounter.mount({ letter, port, token, label: 'TeleDiscoTeste', cacheSizeGB: 1 });
+  const mountPoint = path.join(base, 'volume');
+  const rclonePath = path.join(__dirname, '..', 'vendor', 'rclone');
+  const mounter = new Mounter({ rclonePath, cacheDir: path.join(base, 'cache'), log: (...a) => console.log(...a) });
+  const m = await mounter.mount({ mountPoint, port, token, label: 'Tele2DriveTeste', cacheSizeGB: 1, comCache: true });
   console.log('montado', m);
   try {
-    const root = `${letter}:\\`;
+    const root = mountPoint;
     const ls = await fsp.readdir(root);
-    assert.deepStrictEqual(ls, ['Pasta A']);
+    assert.deepStrictEqual(ls.filter((n) => n !== '.DS_Store'), ['Pasta A']);
     const got = await fsp.readFile(path.join(root, 'Pasta A', 'renomeado.bin'));
-    assert.strictEqual(sha(got), sha(data), 'leitura pela unidade difere');
-    console.log('OK: leitura pela unidade', letter);
+    assert.strictEqual(sha(got), sha(data), 'leitura pelo volume difere');
+    console.log('OK: leitura pelo volume', mountPoint);
 
     await fsp.mkdir(path.join(root, 'Nova Pasta', 'Sub'), { recursive: true });
     const big = crypto.randomBytes(12 * 1024 * 1024);
     await fsp.writeFile(path.join(root, 'Nova Pasta', 'Sub', 'grande.dat'), big);
-    await fsp.writeFile(path.join(root, 'nota.txt'), 'olá TeleDisco');
+    await fsp.writeFile(path.join(root, 'nota.txt'), 'olá Tele2Drive');
     await fsp.rename(path.join(root, 'nota.txt'), path.join(root, 'Nova Pasta', 'nota-movida.txt'));
-    // espera o write-back do rclone enviar
     for (let i = 0; i < 60; i++) {
       const n = index.get('/Nova Pasta/Sub/grande.dat');
       const t = index.get('/Nova Pasta/nota-movida.txt');
@@ -84,16 +81,16 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
     for (const p of n.parts) for await (const b of storage.readRange(p, 0, p.size - 1)) chunks.push(b);
     assert.strictEqual(sha(Buffer.concat(chunks)), sha(big), 'conteúdo enviado difere');
     assert.ok(index.get('/Nova Pasta/nota-movida.txt'), 'renomear entre pastas falhou');
-    console.log('OK: escrita, pastas e mover pela unidade');
+    console.log('OK: escrita, pastas e mover pelo volume');
 
     await fsp.rm(path.join(root, 'Nova Pasta'), { recursive: true, force: true });
     for (let i = 0; i < 40 && index.get('/Nova Pasta'); i++) await sleep(500);
     assert.ok(!index.get('/Nova Pasta'), 'apagar pasta falhou');
+    await fsp.mkdir(path.join(root, 'Nova Pasta'));
+    const wieder = await fsp.stat(path.join(root, 'Nova Pasta'));
+    assert.ok(wieder.isDirectory(), 'recreated folder must open immediately');
+    assert.ok((await fsp.readdir(root)).includes('Nova Pasta'), 'recreated folder must show up in the listing');
     console.log('OK: apagar pasta; mensagens apagadas:', storage.deleted.length);
-    assert.ok(!fs.existsSync(path.join(base, 'temp')), 'envio direto não pode criar pasta temporária');
-    const cacheBytes = fs.existsSync(path.join(base, 'cache')) ? fs.readdirSync(path.join(base, 'cache'), { recursive: true }).map((f) => { try { const st = fs.statSync(path.join(base, 'cache', f)); return st.isFile() ? st.size : 0; } catch { return 0; } }).reduce((a, b) => a + b, 0) : 0;
-    assert.strictEqual(cacheBytes, 0, 'modo direto não pode guardar cache no disco');
-    console.log('OK: nada gravado no disco local (sem temp e sem cache)');
   } finally {
     await mounter.unmount();
     await server.close();
