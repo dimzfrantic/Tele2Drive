@@ -1,24 +1,21 @@
 {
-  "name": "tele2drive",
+  "name": "tele2drive-mac",
   "version": "0.11.1",
-  "description": "Tele2Drive - use Telegram as an unlimited drive on Windows",
+  "description": "Unofficial Mac port of Tele2Drive - use Telegram as a Finder volume",
   "main": "main.js",
-  "author": "dimzfrantic",
+  "author": "personal Mac port based on Tele2Drive by dimzfrantic / Xerife TeleDisco by Xerife Tech",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
+  "variant": "public",
   "scripts": {
     "start": "electron .",
-    "test": "node test/test-envio-cifra.js && node test/test-sync.js && node test/test-pastas.js && node test/test-login-cache.js && node test/test-icones.js && node test/test-parent-folder.js && node test/test-atualizacao.js && node test/test-cancel.js && node test/test-drive.js",
-    "test:ui": "electron build/verify-login-flow.js && electron build/verify-update-banner.js",
-    "dist": "npm run dist:personal && npm run dist:public",
-    "clean": "node build/limpar.js",
-    "dist:personal": "node build/limpar-dist.js && electron-builder --win nsis portable && node build/limpar-dist.js && node build/limpar.js",
-    "dist:public": "node build/limpar-dist.js && electron-builder --win nsis portable --config build/public.config.js && node build/limpar-dist.js && node build/limpar.js"
+    "test": "node build/bauen-auth.js && node test/test-envio-cifra.js && node test/test-sync.js && node test/test-pastas.js && node test/test-login-cache.js && node test/test-icones.js && node test/test-parent-folder.js && node test/test-atualizacao.js && node test/test-i18n.js && node test/test-konten.js && node test/test-teilen.js && node test/test-proxy.js && node test/test-auth.js && node test/test-drive.js && node test/test-cache-tresor.js",
+    "dist": "node build/bauen-auth.js && electron-builder --mac dmg zip"
   },
   "build": {
-    "appId": "com.dimzfrantic.tele2drive",
+    "appId": "local.tele2drive.mac",
     "productName": "Tele2Drive",
-    "copyright": "Modified by dimzfrantic - based on Xerife TeleDisco by Xerife Tech",
+    "copyright": "Unofficial Mac port. Original: Xerife TeleDisco by Xerife Tech. English fork: Tele2Drive by dimzfrantic.",
     "files": [
       "main.js",
       "preload.js",
@@ -31,8 +28,8 @@
         "from": "vendor",
         "to": "vendor",
         "filter": [
-          "rclone.exe",
-          "winfsp.msi",
+          "rclone",
+          "tele2drive-auth",
           "LICENSE*"
         ]
       }
@@ -42,25 +39,22 @@
     "directories": {
       "output": "dist"
     },
-    "win": {
-      "icon": "assets/icon.ico",
+    "mac": {
+      "icon": "assets/icon.png",
+      "category": "public.app-category.utilities",
+      "identity": null,
+      "extendInfo": {
+        "NSFaceIDUsageDescription": "Tele2Drive uses Touch ID or your Mac password before showing the Telegram api_hash."
+      },
       "target": [
-        "nsis",
-        "portable"
-      ]
-    },
-    "nsis": {
-      "include": "build/installer.nsh",
-      "oneClick": false,
-      "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "Tele2Drive",
-      "artifactName": "Tele2Drive-${version}-setup.${ext}"
-    },
-    "portable": {
-      "artifactName": "Tele2Drive-${version}-portable.${ext}"
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "artifactName": "Tele2Drive-Mac-${version}-${arch}.${ext}"
     }
   },
   "dependencies": {

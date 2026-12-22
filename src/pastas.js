@@ -5,8 +5,7 @@
 //  - Cada canal privado seu (inclusive criado pelo celular) vira uma pasta na unidade; o que for
 //    enviado no canal aparece na pasta, e o que for apagado no canal some da pasta.
 //  - Renomear a pasta renomeia o canal (e vice-versa).
-//  - Apagar a pasta inteira só tira ela da unidade: o canal e os arquivos continuam no Telegram
-//    (proteção contra perda). Dá para trazer de volta na aba Sincronizar.
+//  - Apagar a pasta inteira apaga também o canal privado e os arquivos que estavam nele.
 // Tudo fica no índice (meta.pastas), então os outros computadores recebem junto.
 const path = require('path');
 const { keyOf, parentOf, baseOf, norm } = require('./index-store');
@@ -22,6 +21,8 @@ class Pastas {
     this.pendentes = new Set();
     this._criando = new Map();
     this._timer = null;
+    this._apagando = new Set(); // channel ids being deleted with their folder
+    this._apagados = new Map(); // channel id -> time, so sync does not recreate the folder
   }
 
   get index() { return this.e.index; }
@@ -51,7 +52,8 @@ class Pastas {
     if (!node || node.type !== 'dir') return null;
     const e = this.entrada(top);
     if (e && !e.off) return e.ref;
-    return (await this._criar(top)).ref;
+    const criado = await this._criar(top);
+    return criado ? criado.ref : null;
   }
 
   _criar(top) {
@@ -60,13 +62,19 @@ class Pastas {
     const pr = (async () => {
       const antiga = this.mapa()[k];
       if (antiga && antiga.off) { // a pasta voltou: reaproveita o canal antigo
-        antiga.off = false; antiga.at = Date.now(); antiga.lastId = 0;
+        antiga.off = false; antiga.falhaApagar = false; antiga.at = Date.now(); antiga.lastId = 0;
         this.index.changed();
         this.log(`Folder "${baseOf(top)}" linked again to channel "${antiga.title}".`);
         return antiga;
       }
       const titulo = baseOf(top);
       const ref = await this.tg.criarCanal(titulo);
+      if (!this.index.get(top)) {
+        this._lembrarApagado(ref.id);
+        try { await this.tg.apagarCanal(ref); } catch (x) { this.log('Could not delete the unused channel:', x.errorMessage || x.message); }
+        this.log(`Folder ${top} was deleted before its channel was ready; the channel was removed.`);
+        return null;
+      }
       const e = { path: top, title: titulo, ref, lastId: 0, at: Date.now() };
       this.mapa()[k] = e;
       this.index.changed();
@@ -98,15 +106,46 @@ class Pastas {
     if (paraTop) { this.pendentes.add(paraTop); this._agendar(); }
   }
 
-  /** Antes de apagar p. Retorna true se as mensagens NÃO devem ser apagadas (pasta-canal inteira). */
-  antesDeApagar(p) {
+  _lembrarApagado(id) {
+    if (id == null) return;
+    this._apagados.set(String(id), Date.now());
+  }
+
+  _canalFoiApagado(id) {
+    const t = this._apagados.get(String(id));
+    if (!t) return false;
+    if (Date.now() - t > 10 * 60 * 1000) { this._apagados.delete(String(id)); return false; }
+    return true;
+  }
+
+  /** Antes de apagar p. Retorna true se as mensagens NÃO devem ser apagadas uma a uma. */
+  async antesDeApagar(p) {
     const top = this.topo(p);
     const e = this.entrada(top);
-    if (!e || norm(p) !== top || e.off) return false;
-    e.off = true; e.at = Date.now();
-    this.index.changed();
-    this.log(`Folder "${baseOf(top)}" removed from the drive. The channel "${e.title}" and the files stay on Telegram (you can bring it back in the Sync tab).`);
-    return true;
+    if (!e || norm(p) !== top) return false;
+    const id = e.ref && String(e.ref.id);
+    if (id) this._apagando.add(id);
+    try {
+      if (!e.off && e.ref) {
+        try {
+          await this.tg.apagarCanal(e.ref);
+          this._lembrarApagado(id);
+          this.log(`Folder "${baseOf(top)}" deleted. Channel "${e.title}" was deleted on Telegram.`);
+        } catch (x) {
+          e.off = true; e.falhaApagar = true; e.at = Date.now();
+          this.index.changed();
+          this.log(`Folder "${baseOf(top)}" was removed from the drive, but the channel "${e.title}" could not be deleted. The files are still on Telegram. You can bring the folder back in the Sync tab.`, x.errorMessage || x.message);
+          return true;
+        }
+      } else if (id) {
+        this._lembrarApagado(id);
+      }
+      delete this.mapa()[keyOf(top)];
+      this.index.changed();
+      return true;
+    } finally {
+      if (id) this._apagando.delete(id);
+    }
   }
 
   _agendar() {
@@ -122,8 +161,9 @@ class Pastas {
       const node = this.index.get(top);
       if (!node || node.type !== 'dir') continue;
       const e = this.entrada(top);
-      const ref = e && !e.off ? e.ref : (await this._criar(top)).ref;
-      await this.realocar(top, ref);
+      const criado = e && !e.off ? e : await this._criar(top);
+      if (!criado || !criado.ref) continue;
+      await this.realocar(top, criado.ref);
     }
   }
 
@@ -175,6 +215,7 @@ class Pastas {
     const vistos = new Set();
     for (const c of canais) {
       vistos.add(String(c.id));
+      if (this._apagando.has(String(c.id)) || this._canalFoiApagado(c.id)) continue;
       const e = this.porCanal(c.id);
       if (e) {
         if (e.off || c.title === e.title) continue;
@@ -316,7 +357,7 @@ class Pastas {
     if (e.apagado) throw new Error('That channel was deleted on Telegram.');
     let p = e.path;
     if (this.index.get(p) && this.entrada(p) !== e) throw new Error(`Another folder ${p} already exists. Rename it first.`);
-    e.off = false; e.lastId = 0; e.at = Date.now();
+    e.off = false; e.falhaApagar = false; e.lastId = 0; e.at = Date.now();
     this.index.clearTombstonesPrefix(p);
     this.index.mkdirp(p, true);
     this.index.changed();
@@ -327,7 +368,7 @@ class Pastas {
     return Object.entries(this.mapa()).map(([k, e]) => {
       let arquivos = 0;
       if (!e.off) for (const n of this.index.nodes.values()) if (n.type === 'file' && keyOf(n.path).startsWith(k + '/')) arquivos++;
-      return { chave: k, path: e.path, title: e.title, off: !!e.off, apagado: !!e.apagado, arquivos };
+      return { chave: k, path: e.path, title: e.title, off: !!e.off, apagado: !!e.apagado, falhaApagar: !!e.falhaApagar, arquivos };
     }).sort((a, b) => a.path.localeCompare(b.path, 'pt-BR'));
   }
 }

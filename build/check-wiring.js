@@ -26,12 +26,13 @@ const checks = {
   'state exposes apiKey': /apiKey:\s*this\.apiKeySource\(\)/.test(engine),
   'ipc salvarChaveApi': /ipcMain\.handle\('salvarChaveApi'/.test(main),
   'ipc limparChaveApi': /ipcMain\.handle\('limparChaveApi'/.test(main),
-  'preload exposes key fns': /salvarChaveApi:/.test(preload) && /limparChaveApi:/.test(preload),
+  'preload exposes key fns': /salvarChaveApi:/.test(preload) && /limparChaveApi:/.test(preload) && /apiHashZeigen:/.test(preload),
+  'ipc apiHashZeigen': /ipcMain\.handle\('apiHashZeigen'/.test(main),
+  'engine.apiHashKlar': /apiHashKlar\(\)\s*\{/.test(engine),
+  'ipc volumeLabel': /ipcMain\.handle\('volumeLabel'/.test(main),
+  'ipc proxy': /ipcMain\.handle\('proxySpeichern'/.test(main) && /proxySpeichern:/.test(preload),
+  'engine.setVolumeLabel': /setVolumeLabel\(/.test(engine),
   'ipc verificarAtualizacao': /ipcMain\.handle\('verificarAtualizacao'/.test(main),
-  'engine.cancelarTransferencia': /cancelarTransferencia\(id\)\s*\{/.test(engine),
-  'ipc cancelarTransferencia': /ipcMain\.handle\('cancelarTransferencia'/.test(main),
-  'preload exposes cancel fn': /cancelarTransferencia:/.test(preload),
-  'stub-preload knows cancel fn': stub.includes('cancelarTransferencia'),
   'preload exposes update fns': ['verificarAtualizacao:', 'ignorarAtualizacao:', 'abrirAtualizacao:']
     .every((k) => preload.includes(k)),
   'stub-preload knows update fns': ['verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao']
@@ -39,7 +40,7 @@ const checks = {
   // the update banner may only ever open this project's own release page
   'update link restricted': /url\.startsWith\(`https:\/\/github\.com\/\$\{atualizacao\.REPO\}\/releases\//.test(main),
   'no youtube link': !/youtube|YT_URL|abrirLink/i.test(main + js + html),
-  'footer credit': /Modified by <b>dimzfrantic<\/b> · Based on Xerife TeleDisco/.test(html),
+  'footer credit': /Xerife TeleDisco/.test(html),
 };
 let bad = 0;
 for (const [k, v] of Object.entries(checks)) { console.log((v ? 'ok   ' : 'FAIL ') + k); if (!v) bad++; }

@@ -1,6 +1,6 @@
 'use strict';
 // Servidor WebDAV local (127.0.0.1) que expõe o índice + Telegram como sistema de arquivos.
-// O rclone (com WinFsp) monta este servidor como letra de unidade no Windows.
+// rclone nfsmount exposes this server as a folder in Finder on macOS.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -17,6 +17,12 @@ const hrefOf = (p, isDir) => {
 };
 
 const MIME = { '.txt': 'text/plain', '.html': 'text/html', '.json': 'application/json', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mkv': 'video/x-matroska', '.mp3': 'audio/mpeg', '.pdf': 'application/pdf', '.zip': 'application/zip' };
+
+const MAC_JUNK = new Set(['.DS_Store', '.localized', '.Spotlight-V100', '.Trashes', '.fseventsd', '.TemporaryItems', '.DocumentRevisions-V100', '.apdisk']);
+const ehMacMuell = (p) => {
+  const b = baseOf(p);
+  return MAC_JUNK.has(b) || b.startsWith('._');
+};
 
 const tagParte = (x) => (x.chat ? `${x.chat.type[0]}${x.chat.id || ''}.${x.msgId}` : x.msgId);
 
@@ -39,10 +45,7 @@ class DriveServer {
     this.port = 0;
     this.carenciaApagar = 2 * 60 * 1000; // versão antiga de um arquivo substituído: apaga depois de 2 min
     this.active = new Map(); // id -> {type, name, done, total}
-    // Direct mode: after the user cancels from the app, rclone retries the same PUT. Remember the
-    // path briefly so the retry is refused (403, not retried) instead of quietly uploading the file.
-    this.cancelados = new Map(); // path -> expiry (ms)
-    this.carenciaCancelado = 20000;
+    this._junk = new Map(); // macOS helper files stay local, never go to Telegram
   }
 
   listen(port = 0) {
@@ -59,16 +62,9 @@ class DriveServer {
   close() { return new Promise((r) => (this.server ? this.server.close(() => r()) : r())); }
 
   _fail(res, e) {
-    if (e && e.cancelado) {
-      // Cancelled by the user (Transfers card) or by the client dropping the connection: the socket
-      // is usually already gone, so there is nothing to answer.
-      if (!res.destroyed && !res.writableEnded) { try { res.writeHead(499, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Upload cancelled'); } catch { /* socket gone */ } }
-      return;
-    }
     const map = { ENOENT: 404, EEXIST: 412, EISDIR: 405, ENOTDIR: 409, EPERM: 403, EACCES: 403, EINVAL: 400 };
     const code = map[e.code] || 500;
     if (code === 500) this.log('Error:', e.stack || e.message);
-    if (res.destroyed || res.writableEnded) return;
     if (!res.headersSent) { res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8' }); }
     res.end(String(e.message || e));
   }
@@ -95,6 +91,7 @@ class DriveServer {
       if (auth !== `Bearer ${this.token}`) { res.writeHead(401, { 'WWW-Authenticate': 'Bearer' }); return res.end(); }
     }
     const p = this._pathOf(req);
+    if (ehMacMuell(p)) return this._handleJunk(req, res, p);
     res.setHeader('DAV', '1,2');
     res.setHeader('MS-Author-Via', 'DAV');
     switch (req.method) {
@@ -138,6 +135,36 @@ class DriveServer {
     return `<D:response><D:href>${esc(hrefOf(node.path, isDir))}</D:href><D:propstat><D:prop>${props}</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`;
   }
 
+  async _handleJunk(req, res, p) {
+    if (req.method === 'PUT') {
+      const body = await new Promise((resolve) => { const ch = []; req.on('data', (c) => ch.push(c)); req.on('end', () => resolve(Buffer.concat(ch))); });
+      this._junk.set(p, { data: body, mtime: Date.now() });
+      res.writeHead(201);
+      return res.end();
+    }
+    if (req.method === 'DELETE') { this._junk.delete(p); res.writeHead(204); return res.end(); }
+    if (req.method === 'PROPPATCH' || req.method === 'LOCK' || req.method === 'UNLOCK') {
+      req.resume();
+      res.writeHead(req.method === 'LOCK' ? 200 : 204);
+      return res.end();
+    }
+    const item = this._junk.get(p);
+    if (!item) { req.resume(); res.writeHead(404); return res.end(); }
+    if (req.method === 'PROPFIND') {
+      await this._readBody(req);
+      const node = { path: p, type: 'file', size: item.data.length, mtime: item.mtime, parts: [] };
+      res.writeHead(207, { 'Content-Type': 'application/xml; charset=utf-8' });
+      return res.end(`<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:">${this._propXml(node)}</D:multistatus>`);
+    }
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': item.data.length, 'Last-Modified': new Date(item.mtime).toUTCString() });
+      return res.end(req.method === 'HEAD' ? '' : item.data);
+    }
+    req.resume();
+    res.writeHead(405);
+    res.end();
+  }
+
   async _propfind(req, res, p) {
     await this._readBody(req);
     const node = this.index.get(p);
@@ -146,8 +173,14 @@ class DriveServer {
     let xml = '<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:">';
     xml += this._propXml(node);
     if (depth > 0 && node.type === 'dir') {
-      const filhos = this.index.list(p);
+      const filhos = this.index.list(p).filter((c) => !ehMacMuell(c.path));
       for (const c of filhos) xml += this._propXml(c);
+      const prefix = p === '/' ? '/' : p + '/';
+      for (const [jp, item] of this._junk) {
+        if (jp.startsWith(prefix) && !jp.slice(prefix.length).includes('/')) {
+          xml += this._propXml({ path: jp, type: 'file', size: item.data.length, mtime: item.mtime, parts: [] });
+        }
+      }
       if (this.ganchos.aoListar) { try { this.ganchos.aoListar(filhos.filter((c) => c.type === 'file')); } catch {} }
     }
     xml += '</D:multistatus>';
@@ -227,7 +260,7 @@ class DriveServer {
       this.log('Failed to read', node.path, e.message);
       if (e && e.code === 'ENOENT' && !aborted && this.index.get(node.path)) {
         try {
-          const manter = this.ganchos.antesDeApagar ? this.ganchos.antesDeApagar(node.path) : false;
+          const manter = this.ganchos.antesDeApagar ? await this.ganchos.antesDeApagar(node.path) : false;
           const removed = this.index.remove(node.path);
           this.log(`Removed missing file from index (deleted on Telegram): ${node.path}`);
           if (!manter && removed.length > 1) this._deleteOrphans(removed).catch(() => {});
@@ -239,18 +272,6 @@ class DriveServer {
 
   async _put(req, res, p) {
     if (p === '/') { res.writeHead(405); return res.end(); }
-    // Retry of an upload the user just cancelled: refuse with 403 (rclone treats 4xx as permanent and
-    // stops retrying). One-shot: the next copy of the same path is accepted again.
-    const exp = this.cancelados.get(p);
-    if (exp) {
-      this.cancelados.delete(p);
-      if (exp > Date.now()) {
-        this.log('Upload cancelled (retry refused):', p);
-        req.resume();
-        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
-        return res.end('Upload cancelled');
-      }
-    }
     let parent = this.index.get(parentOf(p));
     if (!parent || parent.type !== 'dir') {
       // Some clients (rclone in direct mode) can send the file before the folder's MKCOL lands.
@@ -271,17 +292,7 @@ class DriveServer {
     const chave = this.ganchos.chaveCifra ? this.ganchos.chaveCifra() : null;
     const parts = [];
     const t = this._track('enviando', name, total || 0);
-    t.path = p;
     let ref = null, envio = null, noEnvio = 0, enviadoAntes = 0;
-    let fim = false, cancelado = false, canceladoUsuario = false;
-    // Cancel from the Transfers card in the app: stop sending, drop the parts already finalized and
-    // close the request so the copy client (rclone/Windows) fails right away instead of waiting.
-    t.cancelar = () => {
-      if (cancelado) return;
-      cancelado = true; canceladoUsuario = true; fim = true;
-      if (envio) envio.cancelar();
-      try { req.destroy(); } catch { /* already closed */ }
-    };
     try {
       ref = this.ganchos.canalPara ? await this.ganchos.canalPara(p) : null;
       const abrir = () => {
@@ -302,11 +313,9 @@ class DriveServer {
         parts.push(x);
         envio = null;
       };
+      let fim = false;
       req.on('aborted', () => { fim = true; });
-      // Some resets fire 'close' without 'aborted'; req.complete tells a fully received body apart.
-      req.on('close', () => { if (!req.complete) fim = true; });
       for await (let chunk of req) {
-        if (fim) break;
         while (chunk.length) {
           if (!envio) abrir();
           const take = Math.min(chunk.length, PART_SIZE - noEnvio);
@@ -316,22 +325,15 @@ class DriveServer {
           if (noEnvio >= PART_SIZE) await fechar();
         }
       }
-      if (fim || req.aborted) { const e = new Error('Upload cancelled'); e.cancelado = true; throw e; }
+      if (fim || req.aborted) throw new Error('Upload cancelled');
       if (envio && noEnvio > 0) await fechar();
       const recebido = parts.reduce((a, x) => a + x.size, 0);
       if (total !== null && recebido !== total) throw new Error(`Incomplete upload (${recebido} of ${total} bytes)`);
     } catch (e) {
-      if (cancelado || fim) e.cancelado = true;
       if (envio) envio.cancelar();
       // desfaz o que já subiu
       if (parts.length) this.storage.deleteMessages(parts.map((x) => x.msgId), ref).catch(() => {});
       this._untrack(t);
-      if (canceladoUsuario) {
-        const agora = Date.now();
-        for (const [k, v] of this.cancelados) if (v <= agora) this.cancelados.delete(k);
-        this.cancelados.set(p, agora + this.carenciaCancelado);
-      }
-      if (e.cancelado) this.log('Upload cancelled:', p);
       throw e;
     }
     this._untrack(t);
@@ -369,7 +371,7 @@ class DriveServer {
   }
 
   async _delete(req, res, p) {
-    const manter = this.ganchos.antesDeApagar ? this.ganchos.antesDeApagar(p) : false;
+    const manter = this.ganchos.antesDeApagar ? await this.ganchos.antesDeApagar(p) : false;
     const removed = this.index.remove(p);
     if (!manter) await this._deleteOrphans(removed);
     res.writeHead(204);

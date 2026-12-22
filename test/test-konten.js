@@ -1,0 +1,31 @@
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { HAUPT_ID, kontoDataDir, defaultMount, defaultVolumeLabel, volumeOrdnerName, neueKontoId, ladeKonten, speichereKonten, belegterMount, mountSlug } = require('../src/konten');
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 't2-konten-'));
+assert.strictEqual(kontoDataDir(tmp, { id: HAUPT_ID }), tmp);
+assert.strictEqual(kontoDataDir(tmp, { id: 'k2' }), path.join(tmp, 'konten', 'k2'));
+assert.strictEqual(defaultVolumeLabel(0), 'Tele2Drive');
+assert.strictEqual(defaultVolumeLabel(1), 'Tele2Drive 2');
+assert.strictEqual(defaultVolumeLabel(2), 'Tele2Drive 3');
+assert.strictEqual(volumeOrdnerName('  Plertanix  '), 'Plertanix');
+assert.strictEqual(volumeOrdnerName('A/B:C'), 'A-B-C');
+assert.strictEqual(defaultMount({ id: HAUPT_ID, name: 'Hauptkonto' }, 0), path.join(os.homedir(), 'Tele2Drive'));
+assert.strictEqual(defaultMount({ id: 'k2', name: 'Business' }, 1), path.join(os.homedir(), 'Tele2Drive 2'));
+assert.strictEqual(defaultMount({ id: 'k2', volumeLabel: 'Plertanix' }, 1), path.join(os.homedir(), 'Plertanix'));
+assert.strictEqual(mountSlug('Mein Konto!'), 'Mein-Konto');
+assert.strictEqual(neueKontoId([{ id: 'haupt' }, { id: 'k2' }]), 'k3');
+assert.ok(belegterMount('/Users/basti/Tele2Drive', ['/Users/basti/Tele2Drive']));
+assert.ok(!belegterMount('/Users/basti/Tele2Drive-2', ['/Users/basti/Tele2Drive']));
+
+const leer = ladeKonten(tmp);
+assert.strictEqual(leer.aktiv, HAUPT_ID);
+speichereKonten(tmp, { aktiv: 'k2', idioma: 'de', liste: [{ id: HAUPT_ID, name: 'Hauptkonto' }, { id: 'k2', name: 'Business' }] });
+const geladen = ladeKonten(tmp);
+assert.strictEqual(geladen.aktiv, 'k2');
+assert.strictEqual(geladen.liste.length, 2);
+assert.strictEqual(geladen.idioma, 'de');
+console.log('OK: Konten-Ordner, Mount-Namen und Speichern');

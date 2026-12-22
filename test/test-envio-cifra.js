@@ -178,6 +178,12 @@ function get(port, p, range) {
   criar('：webdav{ATUAL}', false);
   await limparCacheAntigo(cd, '：webdav{ATUAL}');
   assert.ok(fs.existsSync(path.join(cd, 'vfs', '：webdav{ATUAL}')), 'a pasta da montagem atual fica');
+  fs.mkdirSync(path.join(cd, 'vfs', '：webdav{JUNK}'), { recursive: true });
+  fs.mkdirSync(path.join(cd, 'vfsMeta', '：webdav{JUNK}'), { recursive: true });
+  fs.writeFileSync(path.join(cd, 'vfs', '：webdav{JUNK}', '.DS_Store'), Buffer.alloc(0));
+  fs.writeFileSync(path.join(cd, 'vfsMeta', '：webdav{JUNK}', '.DS_Store'), JSON.stringify({ Size: 0, Dirty: true }));
+  await limparCacheAntigo(cd, '：webdav{ATUAL}');
+  assert.ok(!fs.existsSync(path.join(cd, 'vfs', '：webdav{JUNK}')), 'um .DS_Store sujo não segura a pasta antiga');
   console.log('OK: cache antigo do rclone é apagado (menos envios pendentes e a montagem atual)');
   console.log('\nTODOS OS TESTES PASSARAM');
   process.exit(0);
