@@ -1,11 +1,10 @@
 'use strict';
 // Pré-carregador de ícones e miniaturas.
-// O que deixa a pasta lenta não é a lista de arquivos (essa é instantânea): é o Windows abrindo cada
+// O que deixa a pasta lenta não é a lista de arquivos (essa é instantânea): é o sistema abrindo cada
 // arquivo para desenhar a miniatura (fotos, vídeos, PDF, Office) ou tirar o ícone de dentro do .exe.
-// Aqui um processo separado, em prioridade baixa, pede ao próprio Windows para gerar essas miniaturas
-// e ícones de toda a unidade, um arquivo por vez. Ele guarda no cache dele (thumbcache/iconcache), que
-// sobrevive a reinícios — então, ao abrir a pasta, os ícones já aparecem prontos.
-// IMPORTANTE: roda em outro processo (powershell) porque este processo serve a unidade.
+// No Windows um processo separado pede ao Explorer para gerar essas miniaturas.
+// No Mac e no Linux um processo filho lê só o começo de cada arquivo, para o Finder/Nemo não travar.
+// IMPORTANTE: roda em outro processo porque este processo serve a unidade.
 const { spawn } = require('child_process');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -16,6 +15,7 @@ const EXT = /\.(jpe?g|png|gif|webp|bmp|heic|tiff?|mp4|mkv|mov|avi|wmv|webm|m4v|3
 const LOTE = 40;
 const SEM_RESPOSTA = 3 * 60 * 1000; // arquivo travado: pula
 const VALIDADE = 30 * 24 * 3600 * 1000; // refaz depois de 30 dias (o Windows pode ter limpado o cache dele)
+const WIN = process.platform === 'win32';
 
 // Só ASCII (o PowerShell 5.1 lê .ps1 sem BOM como ANSI).
 const SCRIPT = String.raw`param([string]$Lista)
@@ -68,15 +68,18 @@ class Miniaturas {
    * @param {object} o
    * @param {string} o.dir     pasta de dados
    * @param {object} o.index   IndexStore
-   * @param {()=>string|null} o.letra  letra montada (null = parar)
+   * @param {()=>string|null} o.letra  letra montada no Windows (null = parar)
+   * @param {()=>string|null} o.raiz   pasta montada no Mac/Linux (null = parar)
    */
-  constructor({ dir, index, letra, log, onChange, powershell }) {
+  constructor({ dir, index, letra, raiz, log, onChange, powershell }) {
     this.dir = dir;
     this.index = index;
     this.letra = letra;
+    this.raiz = raiz;
     this.log = log || (() => {});
     this.onChange = onChange || (() => {});
     this.ps = powershell || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    this.worker = path.join(__dirname, 'miniaturas-worker.js');
     this.arqFeitos = path.join(dir, 'miniaturas.json');
     this.feitos = new Map();
     try { for (const [k, t] of Object.entries(JSON.parse(fs.readFileSync(this.arqFeitos, 'utf8')))) if (Date.now() - t < VALIDADE) this.feitos.set(k, t); } catch {}
@@ -106,7 +109,9 @@ class Miniaturas {
   _matar() {
     const p = this.proc;
     this.proc = null;
-    if (p && p.pid) { try { p.kill(); } catch {} spawn('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {}); }
+    if (!p || !p.pid) return;
+    try { p.kill(WIN ? undefined : 'SIGTERM'); } catch {}
+    if (WIN) spawn('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {});
   }
 
   /** Pasta aberta agora: os arquivos dela passam na frente. */
@@ -135,21 +140,37 @@ class Miniaturas {
     return lote;
   }
 
+  _abs(raiz, virt) {
+    const rel = String(virt || '').replace(/^\/+/, '');
+    return path.join(raiz, rel);
+  }
+
+  _alvo() {
+    if (WIN) return this.letra && this.letra();
+    return this.raiz && this.raiz();
+  }
+
   async _ciclo() {
     if (!this.ativo || this.proc) return;
-    const L = this.letra();
-    if (!L) return;
+    const alvo = this._alvo();
+    if (!alvo) return;
     const lote = this._candidatos();
     this.onChange();
     if (!lote.length) return;
     const lista = path.join(this.dir, 'miniaturas-lista.txt');
-    const script = path.join(this.dir, 'miniaturas.ps1');
     try {
-      await fsp.writeFile(script, SCRIPT, 'ascii');
-      await fsp.writeFile(lista, lote.map((n) => `${L}:` + n.path.replace(/\//g, '\\')).join('\r\n'), 'utf8');
+      if (WIN) {
+        const script = path.join(this.dir, 'miniaturas.ps1');
+        await fsp.writeFile(script, SCRIPT, 'ascii');
+        await fsp.writeFile(lista, lote.map((n) => `${alvo}:` + n.path.replace(/\//g, '\\')).join('\r\n'), 'utf8');
+      } else {
+        await fsp.writeFile(lista, lote.map((n) => this._abs(alvo, n.path)).join('\n'), 'utf8');
+      }
     } catch (e) { this.log('Thumbnails: could not prepare:', e.message); return; }
 
-    const proc = spawn(this.ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Lista', lista], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    const proc = WIN
+      ? spawn(this.ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(this.dir, 'miniaturas.ps1'), '-Lista', lista], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
+      : spawn(process.execPath, [this.worker, lista], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
     this.proc = proc;
     try { os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
     let buf = '', ultimo = Date.now(), atual = -1;
@@ -176,14 +197,17 @@ class Miniaturas {
       // um processo preso numa leitura da unidade pode demorar a sair: segue a vida depois de 30 s
       setTimeout(() => acordar && acordar(), 30000);
     }, 10000);
-    proc.on('error', () => {});
-    await new Promise((r) => { acordar = r; proc.on('exit', r); });
+    proc.on('error', (e) => {
+      this.log('Thumbnails: could not prepare:', e.message);
+      if (acordar) acordar();
+    });
+    await new Promise((r) => { acordar = r; proc.on('exit', r); proc.on('close', r); });
     clearInterval(vigia);
     if (this.proc === proc) this.proc = null;
     this.atual = null;
     this._salvar();
     this.onChange();
-    if (this.ativo && this.letra()) { clearTimeout(this._t2); this._t2 = setTimeout(() => this._ciclo(), 1500); }
+    if (this.ativo && this._alvo()) { clearTimeout(this._t2); this._t2 = setTimeout(() => this._ciclo(), 1500); }
   }
 
   _salvar() {

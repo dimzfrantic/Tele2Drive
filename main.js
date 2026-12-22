@@ -6,7 +6,8 @@ const crypto = require('crypto');
 const { Engine } = require('./src/engine');
 const { validarChave } = require('./src/telegram');
 const { spawn } = require('child_process');
-const { winfspInstalled } = require('./src/mount');
+const pasta = process.platform === 'darwin' || process.platform === 'linux';
+const { winfspInstalled } = require(process.platform === 'darwin' ? './src/mount-mac' : process.platform === 'linux' ? './src/mount-linux' : './src/mount');
 const atualizacao = require('./src/atualizacao');
 
 // The public build ships without an app key, so it keeps its own data folder: it can sit next
@@ -22,8 +23,11 @@ const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
 const dataDir = portableDir ? path.join(portableDir, 'Tele2Drive-dados') : path.join(app.getPath('userData'), 'dados');
 fs.mkdirSync(dataDir, { recursive: true });
 const configFile = path.join(dataDir, 'config.json');
-const rclonePath = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'rclone.exe') : path.join(__dirname, 'vendor', 'rclone.exe');
-const iconPath = path.join(__dirname, 'assets', 'icon.ico');
+const mac = process.platform === 'darwin';
+const linux = process.platform === 'linux';
+const rcloneName = (mac || linux) ? 'rclone' : 'rclone.exe';
+const rclonePath = app.isPackaged ? path.join(process.resourcesPath, 'vendor', rcloneName) : path.join(__dirname, 'vendor', rcloneName);
+const iconPath = path.join(__dirname, 'assets', (mac || linux) ? 'icon.png' : 'icon.ico');
 const winfspMsi = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'winfsp.msi') : path.join(__dirname, 'vendor', 'winfsp.msi');
 
 // ---------- Config com segredos cifrados (safeStorage / DPAPI do Windows) ----------
@@ -149,10 +153,10 @@ function createWindow() {
 function updateTray(state) {
   if (!tray) return;
   const m = state && state.mounted;
-  tray.setToolTip(m ? `Tele2Drive — drive ${m.letter}: mounted` : 'Tele2Drive');
+  tray.setToolTip(m ? (pasta ? `Tele2Drive — ${m.path || m.letter}` : `Tele2Drive — drive ${m.letter}: mounted`) : 'Tele2Drive');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Tele2Drive', click: () => { win.show(); win.focus(); } },
-    m ? { label: `Open drive ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
+    m ? { label: pasta ? 'Open Tele2Drive folder' : `Open drive ${m.letter}:`, click: () => shell.openPath(pasta ? (m.path || m.letter) : `${m.letter}:\\`) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
     m ? { label: 'Unmount', click: () => engine.unmount() } : { type: 'separator' },
     { type: 'separator' },
     { label: 'Quit', click: () => quitApp() },
@@ -182,6 +186,10 @@ function instalarWinfsp() {
 
 async function doMount(letter) {
   if (engine.mounter.letter) return engine.state();
+  if (pasta) {
+    try { return await engine.mount(letter); }
+    catch (e) { engine.log('Error mounting:', e.message); throw e; }
+  }
   // primeira montagem sem WinFsp: instala sozinho (uma vez; depois só pelo botão)
   if (!winfspInstalled() && !config.winfspPerguntado) {
     config.winfspPerguntado = true; saveConfig(config);
@@ -214,7 +222,9 @@ app.whenReady().then(async () => {
   // depois de qualquer login (QR, telefone ou reconexão) monta a unidade sozinho
   engine.onLoggedIn = () => { if (config.autoMount !== false) doMount().then(() => engine.refreshLetters()).catch(() => {}); };
   createWindow();
-  tray = new Tray(nativeImage.createFromPath(iconPath));
+  const trayIcon = pasta ? nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray.png')) : nativeImage.createFromPath(iconPath);
+  if (mac) trayIcon.setTemplateImage(false);
+  tray = new Tray(trayIcon);
   tray.on('click', () => { win.show(); win.focus(); });
   updateTray(engine.state());
   engine.refreshLetters();
@@ -267,7 +277,10 @@ ipcMain.handle('instalarWinfsp', wrap(async () => {
   if (engine.mounter.letter && engine.mounter.mode !== 'rclone') { const L = engine.mounter.letter; await engine.unmount(); await doMount(L); }
   return true;
 }));
-ipcMain.handle('abrirUnidade', wrap(() => { if (engine.mounter.letter) shell.openPath(`${engine.mounter.letter}:\\`); }));
+ipcMain.handle('abrirUnidade', wrap(() => {
+  if (!engine.mounter.letter) return;
+  shell.openPath(pasta ? (engine.mounter.mountPoint || engine.mounter.letter) : `${engine.mounter.letter}:\\`);
+}));
 ipcMain.handle('letras', wrap(() => engine.refreshLetters()));
 ipcMain.handle('backup', wrap(() => engine.backupNow()));
 ipcMain.handle('conversas', wrap(() => engine.listarConversas()));
@@ -314,7 +327,7 @@ ipcMain.handle('escolherPastaCache', wrap(async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Tele2Drive cache folder', properties: ['openDirectory', 'createDirectory'], defaultPath: engine._pastaCache() });
   if (r.canceled || !r.filePaths[0]) return null;
   const p = r.filePaths[0];
-  if (engine.mounter.letter && p.toUpperCase().startsWith(engine.mounter.letter + ':')) throw new Error('The cache cannot live inside the Tele2Drive drive itself.');
+  if (engine.mounter.letter && (pasta ? p.startsWith(engine.mounter.mountPoint || engine.mounter.letter) : p.toUpperCase().startsWith(engine.mounter.letter + ':'))) throw new Error('The cache cannot live inside the Tele2Drive drive itself.');
   return path.join(p, 'Tele2Drive-cache');
 }));
 ipcMain.handle('cifraLigar', wrap((senha) => engine.ligarCifra(senha)));

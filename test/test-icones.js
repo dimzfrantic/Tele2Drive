@@ -29,6 +29,29 @@ const EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'regedit.exe');
   console.log('OK: ler o começo baixa 1-2 pedaços; cópia continua em 4 paralelos');
 
   // ---------- região dos ícones de um .exe de verdade ----------
+  if (process.platform !== 'win32') {
+    assert.strictEqual(regiaoIconesPE(Buffer.from('não é exe')), null);
+    console.log('OK: Windows icon tests skipped on this platform');
+    const pasta = path.join(tmp, 'unidade');
+    fs.mkdirSync(pasta);
+    fs.writeFileSync(path.join(pasta, 'foto.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9, 0, 1, 2, 3, 4, 5]));
+    fs.writeFileSync(path.join(pasta, 'nota.txt'), 'x');
+    const nodes = new Map();
+    for (const a of ['foto.jpg', 'nota.txt']) nodes.set(a, { type: 'file', path: `/${a}`, size: 10, mtime: 1 });
+    const m = new Miniaturas({ dir: tmp, index: { nodes }, raiz: () => pasta });
+    m.iniciar(0);
+    for (let i = 0; i < 100 && (m.info().feitos < 1); i++) await sleep(100);
+    const inf = m.info();
+    m.parar();
+    assert.strictEqual(inf.total, 1, 'só arquivos com ícone/miniatura entram');
+    assert.strictEqual(inf.feitos, 1, 'leu o começo da foto');
+    const m2 = new Miniaturas({ dir: tmp, index: { nodes }, raiz: () => pasta });
+    assert.strictEqual(m2._candidatos().length, 0, 'não refaz depois de reiniciar');
+    console.log(`OK: pré-carregador leu ${inf.feitos} arquivo(s)`);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    console.log('TUDO OK');
+    process.exit(0);
+  }
   const exe = fs.readFileSync(EXE);
   const r = regiaoIconesPE(exe.subarray(0, MB));
   assert.ok(r && r.inicio > 0 && r.inicio + r.tam <= exe.length, 'achou a seção de recursos do .exe');

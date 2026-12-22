@@ -18,6 +18,14 @@ const hrefOf = (p, isDir) => {
 
 const MIME = { '.txt': 'text/plain', '.html': 'text/html', '.json': 'application/json', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mkv': 'video/x-matroska', '.mp3': 'audio/mpeg', '.pdf': 'application/pdf', '.zip': 'application/zip' };
 
+const MAC_JUNK = new Set(['.DS_Store', '.localized', '.Spotlight-V100', '.Trashes', '.fseventsd', '.TemporaryItems', '.DocumentRevisions-V100', '.apdisk']);
+const ehMacMuell = (p) => {
+  const b = baseOf(p);
+  return MAC_JUNK.has(b) || b.startsWith('._');
+};
+const JUNK_DATEI_MAX = 256 * 1024;
+const JUNK_SUMME_MAX = 1024 * 1024;
+
 const tagParte = (x) => (x.chat ? `${x.chat.type[0]}${x.chat.id || ''}.${x.msgId}` : x.msgId);
 
 class DriveServer {
@@ -43,6 +51,7 @@ class DriveServer {
     // path briefly so the retry is refused (403, not retried) instead of quietly uploading the file.
     this.cancelados = new Map(); // path -> expiry (ms)
     this.carenciaCancelado = 20000;
+    this._junk = new Map(); // macOS helper files stay local and never go to Telegram
   }
 
   listen(port = 0) {
@@ -95,6 +104,7 @@ class DriveServer {
       if (auth !== `Bearer ${this.token}`) { res.writeHead(401, { 'WWW-Authenticate': 'Bearer' }); return res.end(); }
     }
     const p = this._pathOf(req);
+    if (process.platform === 'darwin' && ehMacMuell(p)) return this._handleJunk(req, res, p);
     res.setHeader('DAV', '1,2');
     res.setHeader('MS-Author-Via', 'DAV');
     switch (req.method) {
@@ -138,6 +148,53 @@ class DriveServer {
     return `<D:response><D:href>${esc(hrefOf(node.path, isDir))}</D:href><D:propstat><D:prop>${props}</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`;
   }
 
+  _junkSumme() {
+    let n = 0;
+    for (const item of this._junk.values()) n += item.data.length;
+    return n;
+  }
+
+  _junkKuerzen() {
+    while (this._junk.size > 64 || this._junkSumme() > JUNK_SUMME_MAX) {
+      const first = this._junk.keys().next().value;
+      if (first === undefined) break;
+      this._junk.delete(first);
+    }
+  }
+
+  async _handleJunk(req, res, p) {
+    if (req.method === 'PUT') {
+      let body = await new Promise((resolve) => { const ch = []; req.on('data', (c) => ch.push(c)); req.on('end', () => resolve(Buffer.concat(ch))); });
+      if (body.length > JUNK_DATEI_MAX) body = body.subarray(0, JUNK_DATEI_MAX);
+      this._junk.delete(p);
+      this._junk.set(p, { data: body, mtime: Date.now() });
+      this._junkKuerzen();
+      res.writeHead(201);
+      return res.end();
+    }
+    if (req.method === 'DELETE') { this._junk.delete(p); res.writeHead(204); return res.end(); }
+    if (req.method === 'PROPPATCH' || req.method === 'LOCK' || req.method === 'UNLOCK') {
+      req.resume();
+      res.writeHead(req.method === 'LOCK' ? 200 : 204);
+      return res.end();
+    }
+    const item = this._junk.get(p);
+    if (!item) { req.resume(); res.writeHead(404); return res.end(); }
+    if (req.method === 'PROPFIND') {
+      await this._readBody(req);
+      const node = { path: p, type: 'file', size: item.data.length, mtime: item.mtime, parts: [] };
+      res.writeHead(207, { 'Content-Type': 'application/xml; charset=utf-8' });
+      return res.end(`<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:">${this._propXml(node)}</D:multistatus>`);
+    }
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': item.data.length, 'Last-Modified': new Date(item.mtime).toUTCString() });
+      return res.end(req.method === 'HEAD' ? '' : item.data);
+    }
+    req.resume();
+    res.writeHead(405);
+    res.end();
+  }
+
   async _propfind(req, res, p) {
     await this._readBody(req);
     const node = this.index.get(p);
@@ -146,8 +203,16 @@ class DriveServer {
     let xml = '<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:">';
     xml += this._propXml(node);
     if (depth > 0 && node.type === 'dir') {
-      const filhos = this.index.list(p);
+      const filhos = this.index.list(p).filter((c) => process.platform !== 'darwin' || !ehMacMuell(c.path));
       for (const c of filhos) xml += this._propXml(c);
+      if (process.platform === 'darwin') {
+        const prefix = p === '/' ? '/' : p + '/';
+        for (const [jp, item] of this._junk) {
+          if (jp.startsWith(prefix) && !jp.slice(prefix.length).includes('/')) {
+            xml += this._propXml({ path: jp, type: 'file', size: item.data.length, mtime: item.mtime, parts: [] });
+          }
+        }
+      }
       if (this.ganchos.aoListar) { try { this.ganchos.aoListar(filhos.filter((c) => c.type === 'file')); } catch {} }
     }
     xml += '</D:multistatus>';
