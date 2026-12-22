@@ -1,13 +1,21 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, dialog, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { Engine } = require('./src/engine');
 const { validarChave } = require('./src/telegram');
 const { spawn } = require('child_process');
-const { winfspInstalled } = require('./src/mount');
+const { winfspInstalled, findInPath, resolveMountTarget } = require('./src/mount');
 const atualizacao = require('./src/atualizacao');
+
+const isWin = process.platform === 'win32';
+const isLinux = process.platform === 'linux';
+
+if (isLinux) {
+  // Electron 45's Wayland backend fails to render with Vulkan enabled (black window).
+  app.commandLine.appendSwitch('disable-features', 'Vulkan');
+}
 
 // The public build ships without an app key, so it keeps its own data folder: it can sit next
 // to the personal build without sharing settings, login or index. This must run BEFORE the
@@ -22,9 +30,13 @@ const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
 const dataDir = portableDir ? path.join(portableDir, 'Tele2Drive-dados') : path.join(app.getPath('userData'), 'dados');
 fs.mkdirSync(dataDir, { recursive: true });
 const configFile = path.join(dataDir, 'config.json');
-const rclonePath = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'rclone.exe') : path.join(__dirname, 'vendor', 'rclone.exe');
-const iconPath = path.join(__dirname, 'assets', 'icon.ico');
+const rcloneBundled = app.isPackaged
+  ? path.join(process.resourcesPath, 'vendor', isWin ? 'rclone.exe' : 'rclone')
+  : path.join(__dirname, 'vendor', isWin ? 'rclone.exe' : 'rclone');
+const rclonePath = fs.existsSync(rcloneBundled) ? rcloneBundled : (isWin ? rcloneBundled : (findInPath('rclone') || rcloneBundled));
+const iconPath = path.join(__dirname, 'assets', isWin ? 'icon.ico' : 'icon.png');
 const winfspMsi = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'winfsp.msi') : path.join(__dirname, 'vendor', 'winfsp.msi');
+const driveOpenPath = (letter) => (isWin ? `${letter}:\\` : letter);
 
 // ---------- Config com segredos cifrados (safeStorage / DPAPI do Windows) ----------
 // Login salvo à prova de falhas:
@@ -140,7 +152,11 @@ function createWindow() {
     e.preventDefault();
     win.hide();
     if (!config.trayHintShown && tray) {
-      tray.displayBalloon({ title: 'Tele2Drive', content: 'Still running here in the tray. The drive stays mounted.', iconType: 'info' });
+      if (isWin && tray.displayBalloon) {
+        tray.displayBalloon({ title: 'Tele2Drive', content: 'Still running here in the tray. The drive stays mounted.', iconType: 'info' });
+      } else if (Notification.isSupported()) {
+        new Notification({ title: 'Tele2Drive', body: 'Still running here in the tray. The drive stays mounted.', icon: iconPath }).show();
+      }
       config.trayHintShown = true; saveConfig(config);
     }
   });
@@ -149,10 +165,11 @@ function createWindow() {
 function updateTray(state) {
   if (!tray) return;
   const m = state && state.mounted;
-  tray.setToolTip(m ? `Tele2Drive — drive ${m.letter}: mounted` : 'Tele2Drive');
+  const label = m ? (isWin ? `${m.letter}:` : m.letter) : '';
+  tray.setToolTip(m ? `Tele2Drive — ${label} mounted` : 'Tele2Drive');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Tele2Drive', click: () => { win.show(); win.focus(); } },
-    m ? { label: `Open drive ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
+    m ? { label: isWin ? `Open drive ${m.letter}:` : 'Open Tele2Drive folder', click: () => shell.openPath(driveOpenPath(m.letter)) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
     m ? { label: 'Unmount', click: () => engine.unmount() } : { type: 'separator' },
     { type: 'separator' },
     { label: 'Quit', click: () => quitApp() },
@@ -162,6 +179,7 @@ function updateTray(state) {
 // ---------- WinFsp (vem junto no app): sem ele a unidade fica limitada a arquivos de 50 MB ----------
 let instalandoWinfsp = null;
 function instalarWinfsp() {
+  if (!isWin) return Promise.resolve(winfspInstalled());
   if (winfspInstalled()) return Promise.resolve(true);
   if (!fs.existsSync(winfspMsi)) return Promise.resolve(false);
   if (instalandoWinfsp) return instalandoWinfsp;
@@ -183,7 +201,7 @@ function instalarWinfsp() {
 async function doMount(letter) {
   if (engine.mounter.letter) return engine.state();
   // primeira montagem sem WinFsp: instala sozinho (uma vez; depois só pelo botão)
-  if (!winfspInstalled() && !config.winfspPerguntado) {
+  if (isWin && !winfspInstalled() && !config.winfspPerguntado) {
     config.winfspPerguntado = true; saveConfig(config);
     await instalarWinfsp();
   }
@@ -266,7 +284,7 @@ ipcMain.handle('instalarWinfsp', wrap(async () => {
   if (engine.mounter.letter && engine.mounter.mode !== 'rclone') { const L = engine.mounter.letter; await engine.unmount(); await doMount(L); }
   return true;
 }));
-ipcMain.handle('abrirUnidade', wrap(() => { if (engine.mounter.letter) shell.openPath(`${engine.mounter.letter}:\\`); }));
+ipcMain.handle('abrirUnidade', wrap(() => { if (engine.mounter.letter) shell.openPath(driveOpenPath(engine.mounter.letter)); }));
 ipcMain.handle('letras', wrap(() => engine.refreshLetters()));
 ipcMain.handle('backup', wrap(() => engine.backupNow()));
 ipcMain.handle('conversas', wrap(() => engine.listarConversas()));
@@ -281,9 +299,32 @@ ipcMain.handle('validarChaveApi', wrap((id, hash) => validarChave(id, hash)));
 ipcMain.handle('salvarChaveApi', wrap((id, hash) => engine.setApiKey(id, hash)));
 ipcMain.handle('limparChaveApi', wrap(() => engine.clearApiKey()));
 const LOGIN_ITEM = { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--oculto'] };
+function linuxAutostartFile() {
+  const name = VARIANTE === 'public' ? 'tele2drive-public.desktop' : 'tele2drive.desktop';
+  return path.join(app.getPath('appData'), 'autostart', name);
+}
+function getAutoStart() {
+  if (isLinux) return fs.existsSync(linuxAutostartFile());
+  return app.getLoginItemSettings(LOGIN_ITEM).openAtLogin;
+}
+function setAutoStart(enabled) {
+  if (!isLinux) {
+    app.setLoginItemSettings({ openAtLogin: !!enabled, ...LOGIN_ITEM });
+    return;
+  }
+  const f = linuxAutostartFile();
+  if (!enabled) {
+    try { fs.unlinkSync(f); } catch {}
+    return;
+  }
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const execBin = process.env.APPIMAGE || process.execPath;
+  const label = VARIANTE === 'public' ? 'Tele2Drive Public' : 'Tele2Drive';
+  fs.writeFileSync(f, `[Desktop Entry]\nType=Application\nName=${label}\nExec="${execBin}" --oculto\nHidden=false\nNoDisplay=false\nX-GNOME-Autostart-enabled=true\n`);
+}
 ipcMain.handle('opcoes', wrap(() => ({
   autoMount: config.autoMount !== false,
-  autoStart: app.getLoginItemSettings(LOGIN_ITEM).openAtLogin,
+  autoStart: getAutoStart(),
   cacheSizeGB: config.cacheSizeGB || 10,
   miniaturas: config.miniaturas !== false,
   modoEnvio: config.modoEnvio === 'cache' ? 'cache' : 'direto',
@@ -296,7 +337,7 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
   if ('autoMount' in o) config.autoMount = !!o.autoMount;
   if ('cacheSizeGB' in o) engine.setCacheSize(o.cacheSizeGB);
   if ('miniaturas' in o) engine.setMiniaturas(o.miniaturas);
-  if ('autoStart' in o) app.setLoginItemSettings({ openAtLogin: !!o.autoStart, ...LOGIN_ITEM });
+  if ('autoStart' in o) setAutoStart(o.autoStart);
   saveConfig(config);
   const remontar = engine.setOpcoesCache({ modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache });
   if (remontar) {
@@ -313,8 +354,24 @@ ipcMain.handle('escolherPastaCache', wrap(async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Tele2Drive cache folder', properties: ['openDirectory', 'createDirectory'], defaultPath: engine._pastaCache() });
   if (r.canceled || !r.filePaths[0]) return null;
   const p = r.filePaths[0];
-  if (engine.mounter.letter && p.toUpperCase().startsWith(engine.mounter.letter + ':')) throw new Error('The cache cannot live inside the Tele2Drive drive itself.');
+  const m = engine.mounter.letter;
+  if (m && (isWin ? p.toUpperCase().startsWith(m + ':') : (p === m || p.startsWith(m + path.sep)))) {
+    throw new Error('The cache cannot live inside the Tele2Drive drive itself.');
+  }
   return path.join(p, 'Tele2Drive-cache');
+}));
+ipcMain.handle('escolherPontoMontagem', wrap(async () => {
+  const cur = resolveMountTarget(config.letter);
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Tele2Drive mount folder',
+    properties: ['openDirectory', 'createDirectory'],
+    defaultPath: isWin ? undefined : path.dirname(cur),
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  config.letter = r.filePaths[0];
+  saveConfig(config);
+  engine._emit();
+  return config.letter;
 }));
 ipcMain.handle('cifraLigar', wrap((senha) => engine.ligarCifra(senha)));
 ipcMain.handle('cifraDesligar', wrap(() => engine.desligarCifra()));

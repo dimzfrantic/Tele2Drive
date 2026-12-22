@@ -13,7 +13,9 @@
     "dist": "npm run dist:personal && npm run dist:public",
     "clean": "node build/limpar.js",
     "dist:personal": "node build/limpar-dist.js && electron-builder --win nsis portable && node build/limpar-dist.js && node build/limpar.js",
-    "dist:public": "node build/limpar-dist.js && electron-builder --win nsis portable --config build/public.config.js && node build/limpar-dist.js && node build/limpar.js"
+    "dist:public": "node build/limpar-dist.js && electron-builder --win nsis portable --config build/public.config.js && node build/limpar-dist.js && node build/limpar.js",
+    "dist:linux": "node build/limpar-dist.js && electron-builder --linux && node build/limpar-dist.js && node build/limpar.js",
+    "dist:linux:public": "node build/limpar-dist.js && electron-builder --linux --config build/public.config.js && node build/limpar-dist.js && node build/limpar.js"
   },
   "build": {
     "appId": "com.dimzfrantic.tele2drive",
@@ -31,8 +33,6 @@
         "from": "vendor",
         "to": "vendor",
         "filter": [
-          "rclone.exe",
-          "winfsp.msi",
           "LICENSE*"
         ]
       }
@@ -44,9 +44,44 @@
     },
     "win": {
       "icon": "assets/icon.ico",
+      "extraResources": [
+        {
+          "from": "vendor",
+          "to": "vendor",
+          "filter": [
+            "rclone.exe",
+            "winfsp.msi"
+          ]
+        }
+      ],
       "target": [
         "nsis",
         "portable"
+      ]
+    },
+    "linux": {
+      "icon": "assets/icon.png",
+      "category": "Utility",
+      "maintainer": "dimzfrantic <dimzfrantic@users.noreply.github.com>",
+      "extraResources": [
+        {
+          "from": "vendor",
+          "to": "vendor",
+          "filter": [
+            "rclone"
+          ]
+        }
+      ],
+      "target": [
+        "AppImage",
+        "deb",
+        "tar.gz"
+      ],
+      "artifactName": "Tele2Drive-${version}-${arch}.${ext}"
+    },
+    "deb": {
+      "depends": [
+        "fuse3 | fuse"
       ]
     },
     "nsis": {

@@ -82,27 +82,45 @@ function render(s) {
 
   // drive panel
   const m = s.mounted;
+  const isLinux = s.platform === 'linux';
   $('disco').classList.toggle('montado', !!m);
-  $('discoTitulo').textContent = m ? `Tele2Drive (${m.letter}:)` : 'Tele2Drive';
-  $('discoSub').textContent = m ? 'Mounted — open it in File Explorer like a normal drive' : (logado ? 'Ready to mount' : 'Disconnected');
+  const driveLabel = m ? (isLinux ? m.letter : `${m.letter}:`) : '';
+  $('discoTitulo').textContent = m ? `Tele2Drive (${driveLabel})` : 'Tele2Drive';
+  $('discoSub').textContent = m ? (isLinux ? 'Mounted — open it in your file manager like a normal folder' : 'Mounted — open it in File Explorer like a normal drive') : (logado ? 'Ready to mount' : 'Disconnected');
   $('discoUso').textContent = `${fmt(s.stats.bytes)} used · unlimited space`;
   $('btMontar').classList.toggle('oculto', !!m);
   $('btAbrir').classList.toggle('oculto', !m);
+  $('btAbrir').textContent = isLinux ? 'Open folder' : 'Open in Explorer';
   $('btDesmontar').classList.toggle('oculto', !m);
+  $('lblLetra').classList.toggle('oculto', isLinux);
+  $('btPontoMontagem').classList.toggle('oculto', !isLinux);
+  $('btPontoMontagem').disabled = !!m;
+  if (isLinux) $('btPontoMontagem').textContent = m ? m.letter : (s.letter || '~/Tele2Drive');
   $('letra').disabled = !!m;
-  const sel = $('letra');
-  const letras = [...new Set([...(m ? [m.letter] : []), ...s.freeLetters])].sort();
-  const atual = m ? m.letter : (sel.value || s.letter);
-  if (sel.dataset.l !== letras.join()) {
-    sel.innerHTML = letras.map((L) => `<option value="${L}">${L}:</option>`).join('');
-    sel.dataset.l = letras.join();
+  if (!isLinux) {
+    const sel = $('letra');
+    const letras = [...new Set([...(m ? [m.letter] : []), ...s.freeLetters])].sort();
+    const atual = m ? m.letter : (sel.value || s.letter);
+    if (sel.dataset.l !== letras.join()) {
+      sel.innerHTML = letras.map((L) => `<option value="${L}">${L}:</option>`).join('');
+      sel.dataset.l = letras.join();
+    }
+    sel.value = letras.includes(atual) ? atual : (letras.includes(s.letter) ? s.letter : letras[letras.length - 1] || '');
   }
-  sel.value = letras.includes(atual) ? atual : (letras.includes(s.letter) ? s.letter : letras[letras.length - 1] || '');
   $('nArq').textContent = s.stats.files.toLocaleString('en-US');
   $('nPastas').textContent = s.stats.dirs.toLocaleString('en-US');
   $('nUso').textContent = fmt(s.stats.bytes);
   $('nModo').textContent = m ? (m.mode === 'rclone' ? 'Full' : 'Native') : '—';
-  $('avisoWinfsp').classList.toggle('oculto', s.winfsp);
+  if (isLinux) {
+    const falta = !s.winfsp ? '<b>FUSE</b> is missing. Install <code>fuse3</code> (e.g. <code>sudo apt install fuse3</code>) to mount the drive.'
+      : !s.rclone ? '<b>rclone</b> binary is missing. Install <code>rclone</code> (e.g. <code>sudo apt install rclone</code>) to mount the drive.' : '';
+    $('avisoWinfsp').classList.toggle('oculto', !falta);
+    if (falta) $('txtAvisoWinfsp').innerHTML = falta;
+    $('btWinfsp').classList.add('oculto');
+  } else {
+    $('avisoWinfsp').classList.toggle('oculto', s.winfsp);
+    $('btWinfsp').classList.remove('oculto');
+  }
   if (s.channel) $('nomeCanal').textContent = s.channel.title;
   const mi = s.miniaturas;
   $('infoMiniaturas').textContent = !mi || !mi.ligado ? 'Off.' : !s.mounted ? 'Starts when the drive is mounted.'
@@ -181,7 +199,15 @@ for (const [inp, bt] of [['tel', 'btCodigo'], ['cod', 'btEntrar'], ['senha', 'bt
 
 $('btMontar').onclick = async () => {
   toast('Mounting the drive...');
-  if (await chamar($('btMontar'), 'montar', $('letra').value)) toast('Drive mounted! Open File Explorer.');
+  const isLinux = estadoAtual && estadoAtual.platform === 'linux';
+  const target = isLinux ? $('btPontoMontagem').textContent : $('letra').value;
+  if (await chamar($('btMontar'), 'montar', target)) {
+    toast(isLinux ? 'Drive mounted! Open your file manager.' : 'Drive mounted! Open File Explorer.');
+  }
+};
+$('btPontoMontagem').onclick = async () => {
+  const p = await chamar($('btPontoMontagem'), 'escolherPontoMontagem');
+  if (p) $('btPontoMontagem').textContent = p;
 };
 $('btAbrir').onclick = () => api.abrirUnidade();
 $('btOutraConta').onclick = () => { qrPedido = false; api.pararReconexao(); };

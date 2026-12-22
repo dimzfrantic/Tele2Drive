@@ -88,6 +88,7 @@ class Miniaturas {
   }
 
   iniciar(atraso = 45000) {
+    if (process.platform !== 'win32') return;
     if (this.ativo) return;
     this.ativo = true;
     clearTimeout(this._t1);
@@ -106,7 +107,12 @@ class Miniaturas {
   _matar() {
     const p = this.proc;
     this.proc = null;
-    if (p && p.pid) { try { p.kill(); } catch {} spawn('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {}); }
+    if (p && p.pid) {
+      try { p.kill(); } catch {}
+      if (process.platform === 'win32') {
+        spawn('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {});
+      }
+    }
   }
 
   /** Pasta aberta agora: os arquivos dela passam na frente. */

@@ -28,11 +28,22 @@ const EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'regedit.exe');
   assert.strictEqual(maxSimult, 4, 'leitura contínua (cópia) acelera para 4 em paralelo');
   console.log('OK: ler o começo baixa 1-2 pedaços; cópia continua em 4 paralelos');
 
+  assert.strictEqual(regiaoIconesPE(Buffer.from('não é exe')), null);
+
+  if (process.platform !== 'win32') {
+    const m = new Miniaturas({ dir: tmp, index: { nodes: new Map() }, letra: () => '/tmp/td' });
+    m.iniciar(0);
+    m.parar();
+    console.log('OK: Windows-only PE/Miniaturas checks skipped on', process.platform);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    console.log('TUDO OK');
+    process.exit(0);
+  }
+
   // ---------- região dos ícones de um .exe de verdade ----------
   const exe = fs.readFileSync(EXE);
   const r = regiaoIconesPE(exe.subarray(0, MB));
   assert.ok(r && r.inicio > 0 && r.inicio + r.tam <= exe.length, 'achou a seção de recursos do .exe');
-  assert.strictEqual(regiaoIconesPE(Buffer.from('não é exe')), null);
   console.log(`OK: ícones do regedit.exe ficam em ${r.inicio}..${r.inicio + r.tam} (${exe.length} bytes)`);
 
   // .exe grande (ícones no fim): ao abrir a pasta, busca o começo E o pedaço dos ícones; depois vem do disco
