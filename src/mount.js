@@ -50,28 +50,153 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  */
 async function limparCacheAntigo(cacheDir, manter) {
   const fsp = fs.promises;
-  const r = { apagados: 0, bytes: 0, mantidas: 0 };
-  const meta = path.join(cacheDir, 'vfsMeta'), dados = path.join(cacheDir, 'vfs');
-  let pastas = [];
-  try { pastas = await fsp.readdir(dados); } catch { return r; }
-  const tamanho = async (d) => { let t = 0; try { for (const e of await fsp.readdir(d, { withFileTypes: true, recursive: true })) if (e.isFile()) { try { t += (await fsp.stat(path.join(e.parentPath || e.path, e.name))).size; } catch {} } } catch {} return t; };
-  const temPendente = async (d) => {
+  const r = { apagados: 0, bytes: 0, mantidas: 0, incertas: 0 };
+  const dataRoot = path.join(cacheDir, 'vfs');
+  const metaRoot = path.join(cacheDir, 'vfsMeta');
+
+  try {
+    const st = await fsp.lstat(dataRoot);
+    if (!st.isDirectory() || st.isSymbolicLink()) { r.incertas++; return r; }
+  } catch (error) {
+    if (error.code === 'ENOENT') return r;
+    r.incertas++; return r;
+  }
+  try {
+    const st = await fsp.lstat(metaRoot);
+    if (!st.isDirectory() || st.isSymbolicLink()) { r.incertas++; return r; }
+  } catch {
+    r.incertas++;
+    return r;
+  }
+
+  // A cache namespace is only disposable when every data file has a matching,
+  // readable metadata record, every metadata record has a data file, and all
+  // records explicitly say Dirty:false. Any uncertainty keeps the whole namespace.
+  async function scanFiles(root) {
+    let entries;
     try {
-      for (const e of await fsp.readdir(d, { withFileTypes: true, recursive: true })) {
-        if (!e.isFile()) continue;
-        const txt = await fsp.readFile(path.join(e.parentPath || e.path, e.name), 'utf8').catch(() => '');
-        if (/"Dirty":\s*true/.test(txt)) return true;
+      const rootStat = await fsp.lstat(root);
+      if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+        return { ok: false, reason: 'root-is-not-a-real-directory', files: new Map() };
       }
-    } catch {}
-    return false;
-  };
-  for (const p of pastas) {
-    if (manter && p === manter) continue;
-    if (await temPendente(path.join(meta, p))) { r.mantidas++; continue; }
-    r.bytes += await tamanho(path.join(dados, p));
-    await fsp.rm(path.join(dados, p), { recursive: true, force: true }).catch(() => {});
-    await fsp.rm(path.join(meta, p), { recursive: true, force: true }).catch(() => {});
-    r.apagados++;
+      entries = await fsp.readdir(root, { withFileTypes: true, recursive: true });
+    } catch (error) {
+      return { ok: false, reason: 'cannot-read-root: ' + (error.code || error.message), files: new Map() };
+    }
+
+    const files = new Map();
+    for (const entry of entries) {
+      const parent = entry.parentPath || entry.path || root;
+      const full = path.join(parent, entry.name);
+      if (entry.isSymbolicLink()) {
+        return { ok: false, reason: 'symbolic-link', files };
+      }
+      if (entry.isFile()) {
+        const relative = path.relative(root, full).split(path.sep).join('/');
+        files.set(relative, full);
+      } else if (!entry.isDirectory()) {
+        return { ok: false, reason: 'special-file', files };
+      }
+    }
+    return { ok: true, files };
+  }
+
+  let namespaces;
+  try {
+    namespaces = await fsp.readdir(dataRoot, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') return r;
+    r.incertas++;
+    return r;
+  }
+
+  const dataNamespaceNames = new Set(namespaces.filter((entry) => entry.isDirectory()).map((entry) => entry.name));
+  try {
+    const metadataNamespaces = await fsp.readdir(metaRoot, { withFileTypes: true });
+    for (const entry of metadataNamespaces) {
+      if (!entry.isDirectory() || !dataNamespaceNames.has(entry.name)) r.incertas++;
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') r.incertas++;
+  }
+
+  for (const namespace of namespaces) {
+    const name = namespace.name;
+    if (manter && name === manter) continue;
+    if (!namespace.isDirectory()) {
+      r.incertas++;
+      continue;
+    }
+
+    const dataDir = path.join(dataRoot, name);
+    const metaDir = path.join(metaRoot, name);
+    const data = await scanFiles(dataDir);
+    const metadata = await scanFiles(metaDir);
+    if (!data.ok || !metadata.ok) {
+      r.incertas++;
+      continue;
+    }
+
+    let mismatch = false;
+    for (const relative of data.files.keys()) {
+      if (!metadata.files.has(relative)) { mismatch = true; break; }
+    }
+    if (!mismatch) {
+      for (const relative of metadata.files.keys()) {
+        if (!data.files.has(relative)) { mismatch = true; break; }
+      }
+    }
+    if (mismatch) {
+      r.incertas++;
+      continue;
+    }
+
+    let dirty = false;
+    let invalid = false;
+    for (const [relative, metaFile] of metadata.files) {
+      try {
+        const parsed = JSON.parse(await fsp.readFile(metaFile, 'utf8'));
+        if (!parsed || typeof parsed.Dirty !== 'boolean') {
+          invalid = true;
+          break;
+        }
+        if (parsed.Dirty) dirty = true;
+      } catch {
+        invalid = true;
+        break;
+      }
+      if (dirty) break;
+    }
+    if (invalid) {
+      r.incertas++;
+      continue;
+    }
+    if (dirty) {
+      r.mantidas++;
+      continue;
+    }
+
+    let bytes = 0;
+    try {
+      for (const file of data.files.values()) {
+        const st = await fsp.lstat(file);
+        if (!st.isFile() || st.isSymbolicLink()) throw new Error('cache entry changed during verification');
+        bytes += st.size;
+      }
+    } catch {
+      r.incertas++;
+      continue;
+    }
+
+    try {
+      await fsp.rm(dataDir, { recursive: true, force: false });
+      await fsp.rm(metaDir, { recursive: true, force: true });
+      r.bytes += bytes;
+      r.apagados++;
+    } catch {
+      // A failed deletion is not counted as a successful cleanup.
+      r.incertas++;
+    }
   }
   return r;
 }

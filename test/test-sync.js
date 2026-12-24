@@ -160,6 +160,7 @@ const tg = {
   // 7) findLatestIndex never rolls back to an older message when search lags
   const mkIdxMsg = (id) => ({ id, media: { document: { attributes: [new Api.DocumentAttributeFilename({ fileName: INDEX_FILE_NAME })] } } });
   const tgStub = Object.create(TelegramStorage.prototype);
+  tgStub.floodWait = { run: (_label, fn) => fn() };
   tgStub.peer = 'main';
   let downloaded = 0;
   tgStub.client = {
