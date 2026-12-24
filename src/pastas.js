@@ -116,26 +116,49 @@ class Pastas {
   }
 
   /** Cria canais das pastas novas e move para o canal certo os arquivos que mudaram de pasta. */
-  _temPartesForaDoCanal(top, ref) {
-    const prefix = keyOf(top) + '/';
+  /**
+   * Find top-level folders with at least one file part outside their own channel.
+   * The index is scanned once, rather than once per folder.
+   */
+  _pastasComPartesFora(entradas) {
+    const porPasta = new Map();
+    for (const entry of entradas) {
+      if (!entry || !entry.path || !entry.ref) continue;
+      porPasta.set(keyOf(entry.path), { entry, fora: false });
+    }
+    if (!porPasta.size) return [];
+
+    let restantes = porPasta.size;
     for (const node of this.index.nodes.values()) {
-      if (node.type !== 'file' || !keyOf(node.path).startsWith(prefix)) continue;
+      if (restantes === 0) break;
+      if (node.type !== 'file') continue;
+      const top = this.topo(node.path);
+      const alvo = top ? porPasta.get(keyOf(top)) : null;
+      if (!alvo || alvo.fora) continue;
       for (const part of node.parts || []) {
-        if (!part.chat || part.chat.type !== 'channel' || String(part.chat.id) !== String(ref.id)) return true;
+        if (!part.chat || part.chat.type !== 'channel' || String(part.chat.id) !== String(alvo.entry.ref.id)) {
+          alvo.fora = true;
+          restantes--;
+          break;
+        }
       }
     }
-    return false;
+    const fora = [];
+    for (const item of porPasta.values()) if (item.fora) fora.push(item.entry);
+    return fora;
   }
 
   async processarPendentes() {
     // Rebuild the relocation queue from the persisted index. The in-memory Set
     // is lost when the app exits, but foreign message references are still visible.
+    const candidatas = [];
     for (const entry of Object.values(this.mapa())) {
-      if (!entry || entry.off || !entry.ref) continue;
+      if (!entry || entry.off || !entry.ref || !entry.path) continue;
       const directory = this.index.get(entry.path);
       if (!directory || directory.type !== 'dir') continue;
-      if (this._temPartesForaDoCanal(entry.path, entry.ref)) this.pendentes.add(entry.path);
+      candidatas.push(entry);
     }
+    for (const entry of this._pastasComPartesFora(candidatas)) this.pendentes.add(entry.path);
 
     const lista = [...this.pendentes];
     this.pendentes.clear();

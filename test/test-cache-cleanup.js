@@ -40,7 +40,21 @@ async function main() {
     assert.equal(await exists(path.join(data, 'partial', 'orphan.bin')), true);
     assert.equal(await exists(path.join(meta, 'meta-only', 'leftover.bin')), true);
     assert.equal(await exists(path.join(data, 'corrupt', 'bad.bin')), true);
-    console.log('PASS: VFS cache cleanup fails closed on missing, extra or corrupt metadata');
+    if (process.platform !== 'win32') {
+      const linkedCache = path.join(temp, 'linked-cache');
+      const externalData = path.join(temp, 'external-vfs');
+      const externalMeta = path.join(temp, 'external-vfsMeta');
+      await writeFile(externalData, 'ns/file.bin', Buffer.from('must survive'));
+      await writeFile(externalMeta, 'ns/file.bin', JSON.stringify({ Dirty: false }));
+      await fs.mkdir(linkedCache, { recursive: true });
+      await fs.symlink(externalData, path.join(linkedCache, 'vfs'), 'dir');
+      await fs.symlink(externalMeta, path.join(linkedCache, 'vfsMeta'), 'dir');
+      const linked = await limparCacheAntigo(linkedCache, null);
+      assert.equal(linked.apagados, 0, 'a symlinked cache root is never deleted');
+      assert.ok(linked.incertas >= 1);
+      assert.equal(await exists(path.join(externalData, 'ns/file.bin')), true);
+    }
+    console.log('PASS: VFS cache cleanup fails closed on missing, extra, corrupt metadata and symlinked roots');
   } finally {
     await fs.rm(temp, { recursive: true, force: true });
   }

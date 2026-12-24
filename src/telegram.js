@@ -241,11 +241,12 @@ class TelegramStorage {
               return sender.send(grande
                 ? new Api.upload.SaveBigFilePart({ fileId, filePart: i, fileTotalParts: total, bytes })
                 : new Api.upload.SaveFilePart({ fileId, filePart: i, bytes }));
-            });
+            }, { isCancelled: () => cancelado, throttle: false });
             enviado += bytes.length;
             if (onProgress) onProgress(enviado);
             return;
           } catch (e) {
+            if (e && (e.cancelled || e.floodWaitLimit)) throw e;
             if (t < 8) { await new Promise((r) => setTimeout(r, 1000 * (t + 1))); continue; }
             throw e;
           }
@@ -308,7 +309,7 @@ class TelegramStorage {
         const msg = await tg.floodWait.run('messages.SendMedia', () => tg.client.sendFile(ref2 ? tg._peerDe(ref2) : tg.peer, {
           file: arq, caption: (caption || '').slice(0, 1000), forceDocument: true,
           attributes: [new Api.DocumentAttributeFilename({ fileName: nome })],
-        }));
+        }), { isCancelled: () => cancelado });
         tg._msgCache.set((ref2 ? `${ref2.type}${ref2.id || ''}` : 'tdc') + ':' + msg.id, { msg, at: Date.now() });
         return cif ? { msgId: msg.id, size: recebido, cx: cif.iv } : { msgId: msg.id, size: recebido };
       },
@@ -448,6 +449,7 @@ class TelegramStorage {
         }), sender));
         return Buffer.from(r.bytes);
       } catch (e) {
+        if (e && (e.floodWaitLimit || e.cancelled)) throw e;
         const m = e.errorMessage || '';
         if (e.code === 'ENOENT') throw e;
         if (m.startsWith('FILE_REFERENCE')) { state.refRefresh = true; continue; }
