@@ -9,6 +9,10 @@ const { StringSession } = require('telegram/sessions');
 const { CustomFile } = require('telegram/client/uploads');
 const { computeCheck } = require('telegram/Password');
 const { Previas } = require('./previas');
+const { Conexoes } = require('./conexoes');
+const zlib = require('zlib');
+const { promisify } = require('util');
+const gzip = promisify(zlib.gzip), gunzip = promisify(zlib.gunzip);
 const { aplicarCTR, novoCifrador } = require('./cifra');
 const crypto = require('crypto');
 
@@ -16,10 +20,21 @@ const CHANNEL_TITLE = 'Tele2Drive';
 const CHANNEL_MARK = '#teledisco-v1';
 const INDEX_FILE_NAME = 'teledisco-indice.json';
 const CHUNK = 1024 * 1024; // 1 MiB por requisição (máximo do upload.GetFile)
+const INDICE_COMPACTAR = 1024 * 1024; // smaller indexes stay plain, so older versions can still read them
 const PARALLEL = 4;
+const PARALLEL_LONGO = 8;  // long continuous reads (video, copies)
 const UP_PARTE = 512 * 1024;            // tamanho de cada pedaço enviado (máximo do Telegram)
 const UP_GRANDE = 10 * 1024 * 1024;     // acima disso o Telegram exige o envio "grande"
-const UP_PARALELO = 6;                  // pedaços enviados ao mesmo tempo
+const SEM_DADOS_MS = 15 * 1000;         // download stalled: no bytes for this long -> new connection
+const TETO_TRECHO_MS = 120 * 1000;      // hard limit for one 1 MB chunk, even while bytes trickle in
+const MAX_TRAVADAS = 3;                 // stalls tolerated per chunk before the read fails
+const UP_SEM_RESPOSTA_MS = 60 * 1000;   // upload stalled: no confirmation from Telegram for this long
+const UP_TETO_MS = 10 * 60 * 1000;      // hard limit for one 512 KB piece
+const UP_FINAL_MS = 2 * 60 * 1000;      // limit for the final "create the message" request
+const UP_CONEXOES = 4;                  // connections shared by all uploads (one alone limits the speed)
+const UP_INSISTIR_MS = 10 * 60 * 1000;   // keep retrying a piece this long (short internet outages)
+const DOWN_CONEXOES = 4;                // connections shared by all downloads
+const UP_PARALELO = 12;                 // pedaços enviados ao mesmo tempo (3 por conexão)
 
 /** Onde ficam os recursos (ícones) de um .exe/.dll: lê o cabeçalho PE do 1º trecho. */
 function regiaoIconesPE(buf) {
@@ -62,6 +77,15 @@ class TelegramStorage {
     this._naFila = new Set();
     this._trabalhando = 0;
     this._regioes = new Map(); // chave -> Set(offsets) de ícones de .exe
+    this.semDadosMs = SEM_DADOS_MS;
+    this.tetoTrechoMs = TETO_TRECHO_MS;
+    this.upSemRespostaMs = UP_SEM_RESPOSTA_MS;
+    this.upFinalMs = UP_FINAL_MS;
+    this.upInsistirMs = UP_INSISTIR_MS;
+    const grupo = (max) => new Conexoes({ max, log: this.log, abrir: (dc) => this._novoRemetente(dc), dcAtual: () => this.client.session.dcId });
+    this._envio = grupo(UP_CONEXOES);
+    this._baixa = grupo(DOWN_CONEXOES);
+    this._geracao = new Map(); // dcId -> how many times its download connection was replaced
     this.chave = null; // chave-mestra da criptografia (Opções), quando ligada/desbloqueada
   }
 
@@ -231,22 +255,32 @@ class TelegramStorage {
     const voando = new Set();
     const mandar = (i, bytes, total) => {
       const p = (async () => {
+        const inicio = Date.now();
         for (let t = 0; ; t++) {
           if (cancelado) throw new Error('Upload cancelled');
-          let sender;
+          const con = tg._envio.pegar();
           try {
-            sender = await tg.client.getSender(tg.client.session.dcId);
-            await sender.send(grande
+            const sender = await tg._comLimite(con.promessa, null, tg.upSemRespostaMs);
+            // every confirmed piece brings bytes back, so a slow upload keeps resetting the limit
+            const lidos = () => sender._connection?.socket?.client?.bytesRead || 0;
+            await tg._comLimite(sender.send(grande
               ? new Api.upload.SaveBigFilePart({ fileId, filePart: i, fileTotalParts: total, bytes })
-              : new Api.upload.SaveFilePart({ fileId, filePart: i, bytes }));
+              : new Api.upload.SaveFilePart({ fileId, filePart: i, bytes })), lidos, tg.upSemRespostaMs, UP_TETO_MS);
             enviado += bytes.length;
             if (onProgress) onProgress(enviado);
             return;
           } catch (e) {
+            if (e.code === 'STALLED') {
+              tg._envio.descartar(con, 'Telegram stopped confirming the upload; opening a new connection.');
+              if (Date.now() - inicio >= tg.upInsistirMs) throw e;
+              continue;
+            }
             if (e.seconds) { await new Promise((r) => setTimeout(r, Math.min(e.seconds, 60) * 1000)); continue; }
-            if (t < 8) { await new Promise((r) => setTimeout(r, 1000 * (t + 1))); continue; }
+            // a refusal from Telegram will not change by insisting; a network failure may
+            const recusado = e.errorMessage && e.code >= 400 && e.code < 500;
+            if (recusado ? t < 3 : Date.now() - inicio < tg.upInsistirMs) { await new Promise((r) => setTimeout(r, Math.min(1000 * (t + 1), 15000))); continue; }
             throw e;
-          }
+          } finally { tg._envio.soltar(con); }
         }
       })();
       voando.add(p);
@@ -303,10 +337,11 @@ class TelegramStorage {
         if (!recebido) throw new Error('Empty files are not sent to Telegram');
         const arq = grande ? new Api.InputFileBig({ id: fileId, parts: partes, name: nome }) : new Api.InputFile({ id: fileId, parts: partes, name: nome, md5Checksum: '' });
         const ref2 = ref || null;
-        const msg = await tg.client.sendFile(ref2 ? tg._peerDe(ref2) : tg.peer, {
+        // not retried: the message may exist already, and sending it again would duplicate the file
+        const msg = await tg._comLimite(tg.client.sendFile(ref2 ? tg._peerDe(ref2) : tg.peer, {
           file: arq, caption: (caption || '').slice(0, 1000), forceDocument: true,
           attributes: [new Api.DocumentAttributeFilename({ fileName: nome })],
-        });
+        }), null, tg.upFinalMs, tg.upFinalMs);
         tg._msgCache.set((ref2 ? `${ref2.type}${ref2.id || ''}` : 'tdc') + ':' + msg.id, { msg, at: Date.now() });
         return cif ? { msgId: msg.id, size: recebido, cx: cif.iv } : { msgId: msg.id, size: recebido };
       },
@@ -314,6 +349,9 @@ class TelegramStorage {
       get recebido() { return recebido; },
     };
   }
+
+  /** Opens one more connection to the data center of the account (used by the groups in conexoes.js). */
+  _novoRemetente(dc) { return this.client._connectSender(this.client._createExportedSender(dc), dc); }
 
   /** Decifra (se o arquivo foi enviado com criptografia) um trecho lido no byte 'offset'. */
   _abrir(part, offset, buf) {
@@ -352,7 +390,8 @@ class TelegramStorage {
   /** Encaminha mensagens (sem reenviar o arquivo). Retorna os novos ids na mesma ordem. */
   async encaminhar(deRef, ids, paraRef) {
     const r = await this.client.forwardMessages(this._peerDe(paraRef), { messages: ids, fromPeer: deRef ? this._peerDe(deRef) : this.peer, dropAuthor: true, silent: true });
-    return ids.map((_, i) => (r[i] && r[i].id) || null);
+    const msgs = (r || []).flat(); // GramJS answers with one list per batch
+    return ids.map((_, i) => (msgs[i] && msgs[i].id) || null);
   }
 
   /** Para cada id, true se a mensagem ainda existe com arquivo. */
@@ -384,6 +423,17 @@ class TelegramStorage {
       lista.push({ id: e.id.toString(), hash: e.accessHash.toString(), title: e.title || 'Channel' });
     }
     return lista;
+  }
+
+  /** Newest message id of each channel, in one request per 100 channels. Returns Map(channel id -> message id). */
+  async ultimasMensagens(refs) {
+    const r = new Map();
+    for (let a = 0; a < refs.length; a += 100) {
+      const peers = refs.slice(a, a + 100).map((x) => new Api.InputDialogPeer({ peer: this._peerDe(x) }));
+      const res = await this.client.invoke(new Api.messages.GetPeerDialogs({ peers }));
+      for (const d of res.dialogs) if (d.peer && d.peer.channelId) r.set(d.peer.channelId.toString(), d.topMessage);
+    }
+    return r;
   }
 
   /** Todas as mensagens com arquivo de um canal, com id > minId. Gera {msg, info}. */
@@ -430,30 +480,84 @@ class TelegramStorage {
     return { dcId: ph.dcId, loc: new Api.InputPhotoFileLocation({ id: ph.id, accessHash: ph.accessHash, fileReference: ph.fileReference, thumbSize: thumb }) };
   }
 
+  /**
+   * Runs a Telegram request that must not hang: GramJS has no timeout, so one lost reply would block
+   * the read (and Explorer/VLC with it) forever. Gives up after semDadosMs without progress;
+   * 'bytes' (optional) returns the bytes received so far, so a slow link is not taken for a stall.
+   */
+  _comLimite(p, bytes, semDados = this.semDadosMs, teto = this.tetoTrechoMs) {
+    return new Promise((resolve, reject) => {
+      const inicio = Date.now();
+      let ultimo = inicio, antes = bytes ? bytes() : 0;
+      const t = setInterval(() => {
+        const agora = Date.now(), n = bytes ? bytes() : 0;
+        if (n !== antes) { antes = n; ultimo = agora; }
+        if (agora - ultimo < semDados && agora - inicio < teto) return;
+        clearInterval(t);
+        reject(Object.assign(new Error('Telegram stopped answering'), { code: 'STALLED' }));
+      }, Math.max(20, Math.min(1000, semDados / 5)));
+      p.then((v) => { clearInterval(t); resolve(v); }, (e) => { clearInterval(t); reject(e); });
+    });
+  }
+
+  /**
+   * Replaces a dead download connection. Reads run in parallel on the same one: only the first to
+   * notice replaces it. Requests left on the old connection (uploads share it) are rejected so
+   * their own retry sends them again on the new one.
+   */
+  _trocarConexao(dcId, geracao) {
+    if ((this._geracao.get(dcId) || 0) !== geracao) return;
+    this._geracao.set(dcId, geracao + 1);
+    const c = this.client;
+    const velha = c._exportedSenderPromises.get(dcId);
+    c._exportedSenderPromises.delete(dcId);
+    clearTimeout(c._exportedSenderReleaseTimeouts.get(dcId));
+    c._exportedSenderReleaseTimeouts.delete(dcId);
+    this.log('Telegram stopped sending data; opening a new connection.');
+    if (!velha) return;
+    velha.then(async (s) => {
+      const presos = [...s._sendQueue._pendingStates];
+      await s.disconnect();
+      for (const x of presos) x.reject(new Error('Connection replaced'));
+    }).catch(() => {});
+  }
+
   async _getChunk(part, offset, state) {
+    let travadas = 0;
     for (let attempt = 0; attempt < 5; attempt++) {
+      let dc = null, geracao = 0, con = null;
       try {
-        const msg = await this._message(part, attempt > 0 && state.refRefresh);
+        const msg = await this._comLimite(this._message(part, attempt > 0 && state.refRefresh));
         const { dcId: dcDoc, loc } = this._localizacao(msg, part);
         const dcId = state.dcId || dcDoc;
-        const sender = await this.client.getSender(dcId);
-        const r = await this.client.invokeWithSender(new Api.upload.GetFile({
+        dc = dcId; geracao = this._geracao.get(dcId) || 0;
+        // files of the account's own data center (everything the drive uploads) use several connections
+        if (dcId === this.client.session.dcId) con = this._baixa.pegar();
+        const sender = await this._comLimite(con ? con.promessa : this.client.getSender(dcId));
+        const lidos = () => sender._connection?.socket?.client?.bytesRead || 0;
+        const r = await this._comLimite(this.client.invokeWithSender(new Api.upload.GetFile({
           location: loc,
           offset: bigInt(offset),
           limit: CHUNK,
           precise: false,
           cdnSupported: false,
-        }), sender);
+        }), sender), lidos);
         return Buffer.from(r.bytes);
       } catch (e) {
         const m = e.errorMessage || '';
         if (e.code === 'ENOENT') throw e;
+        if (e.code === 'STALLED') {
+          if (con) this._baixa.descartar(con, 'Telegram stopped sending data; opening a new connection.');
+          else if (dc !== null) this._trocarConexao(dc, geracao);
+          if (++travadas >= MAX_TRAVADAS) throw e;
+          continue;
+        }
         if (m.startsWith('FILE_REFERENCE')) { state.refRefresh = true; continue; }
         if (e.newDc || m.startsWith('FILE_MIGRATE')) { state.dcId = e.newDc; continue; }
         if (e.seconds) { await new Promise((r) => setTimeout(r, Math.min(e.seconds, 30) * 1000)); continue; }
         if (attempt < 4) { await new Promise((r) => setTimeout(r, 500 * (attempt + 1))); continue; }
         throw e;
-      }
+      } finally { if (con) this._baixa.soltar(con); }
     }
     throw new Error('Failed to download chunk');
   }
@@ -580,7 +684,7 @@ class TelegramStorage {
     while (pending.length) {
       const { o, p } = pending.shift();
       let buf = this._abrir(part, o, await p);
-      if (++lidos >= 2) paralelo = PARALLEL;
+      if (++lidos >= 2) paralelo = lidos >= 12 ? PARALLEL_LONGO : PARALLEL;
       launch();
       const s = Math.max(start - o, 0);
       const e = Math.min(end - o + 1, buf.length);
@@ -623,7 +727,8 @@ class TelegramStorage {
 
   // ---------- Backup do índice dentro do próprio canal ----------
   async backupIndex(json) {
-    const buf = Buffer.from(JSON.stringify(json));
+    let buf = Buffer.from(JSON.stringify(json));
+    if (buf.length > INDICE_COMPACTAR) buf = await gzip(buf); // big libraries: about 10x smaller
     const envio = this.novoEnvio({ nome: INDEX_FILE_NAME, tamanho: buf.length });
     for (let o = 0; o < buf.length; o += UP_PARTE) await envio.escrever(buf.subarray(o, o + UP_PARTE));
     const { msgId } = await envio.concluir(`${CHANNEL_MARK} index rev ${json.rev}`);
@@ -648,11 +753,13 @@ class TelegramStorage {
     if (!best) return null;
     if (conhecido && best.id <= conhecido) return { msgId: best.id, igual: true };
     const buf = await this.client.downloadMedia(best, {});
-    const data = JSON.parse(Buffer.from(buf).toString('utf8'));
+    let dados = Buffer.from(buf);
+    if (dados[0] === 0x1f && dados[1] === 0x8b) dados = await gunzip(dados);
+    const data = JSON.parse(dados.toString('utf8'));
     return { msgId: best.id, data };
   }
 
-  async disconnect() { try { await this.client.disconnect(); } catch {} }
+  async disconnect() { this._envio.fechar(); this._baixa.fechar(); try { await this.client.disconnect(); } catch {} }
 }
 
 function maiorFoto(ph) {

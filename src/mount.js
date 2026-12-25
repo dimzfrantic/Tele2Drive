@@ -76,6 +76,12 @@ async function limparCacheAntigo(cacheDir, manter) {
   return r;
 }
 
+/** Name of the drive inside rclone, and of its cache folder: fixed for each account. */
+const nomeCache = (conta) => 'tele2drive' + (conta ? '-' + String(conta).replace(/[^0-9A-Za-z]/g, '') : '');
+
+/** Name shown for the drive in File Explorer: Windows takes up to 32 characters. Empty = default. */
+const nomeUnidade = (s) => String(s || '').replace(/[\x00-\x1f<>:"/\\|?*]/g, '').replace(/\s+/g, ' ').trim().slice(0, 32).trim() || 'Tele2Drive';
+
 class Mounter {
   constructor({ rclonePath, cacheDir, log }) {
     this.rclonePath = rclonePath;
@@ -87,32 +93,39 @@ class Mounter {
     this.rc = null; // { url, auth } remote control of the rclone mount (cache mode only)
   }
 
-  _emptyConf() { const p = path.join(this.cacheDir, 'rclone-vazio.conf'); if (!fs.existsSync(p)) fs.writeFileSync(p, ''); return p; }
+  /**
+   * The drive is described in a file instead of in the command line: rclone then uses the same cache
+   * folder every time (uploads interrupted by closing the app continue on the next mount), and the
+   * token does not show up in the list of running programs. One name per account.
+   */
+  _conf({ nome, port, token }) {
+    const p = path.join(this.cacheDir, 'rclone.conf');
+    fs.writeFileSync(p, `[${nome}]\ntype = webdav\nvendor = other\nurl = http://127.0.0.1:${port}/\nbearer_token = ${token}\n`, { mode: 0o600 });
+    return p;
+  }
 
   hasRclone() { return fs.existsSync(this.rclonePath); }
 
-  async mount({ letter, port, token, label, cacheSizeGB, comCache }) {
+  async mount({ letter, port, token, label, cacheSizeGB, comCache, conta }) {
     letter = String(letter || 'T').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'T';
     if (await driveExists(letter)) throw new Error(`Drive ${letter}: is already in use. Pick another one.`);
-    if (this.hasRclone() && winfspInstalled()) return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache });
+    if (this.hasRclone() && winfspInstalled()) return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache, conta });
     if (!winfspInstalled()) this.log('WinFsp not found — using the native Windows mode (50 MB limit per file).');
     return this._mountNetUse({ letter, port });
   }
 
-  async _mountRclone({ letter, port, token, label, cacheSizeGB, comCache }) {
+  async _mountRclone({ letter, port, token, label, cacheSizeGB, comCache, conta }) {
+    const nome = nomeCache(conta);
     fs.mkdirSync(this.cacheDir, { recursive: true });
     // rclone buffers uploads in a temp folder. Without --temp-dir it uses the Windows temp
     // folder on C:, which can hold gigabytes during large copies. Keep it next to the cache.
     const tmpRclone = path.join(this.cacheDir, 'tmp');
     fs.mkdirSync(tmpRclone, { recursive: true });
     const args = [
-      'mount', ':webdav:', `${letter}:`,
-      `--webdav-url=http://127.0.0.1:${port}/`,
-      `--webdav-bearer-token=${token}`,
-      '--webdav-vendor=other',
+      'mount', `${nome}:`, `${letter}:`,
       `--temp-dir=${tmpRclone}`,
-      // Padrão: envio direto (cache desligado). A cópia do Windows vai direto para o Telegram, sem gravar
-      // nada no disco local. "Com cache" (opção) guarda cópias no disco e permite editar arquivos na unidade.
+      // Default: disk cache. The copy goes to the cache and rclone uploads it, retrying until it works.
+      // Direct mode has no cache, but fails when Windows writes blocks out of order.
       ...(comCache ? ['--vfs-cache-mode=full', `--vfs-cache-max-size=${cacheSizeGB || 10}G`, '--vfs-cache-max-age=168h', '--vfs-write-back=3s'] : ['--vfs-cache-mode=off']),
       '--vfs-read-chunk-size=16M',
       '--vfs-read-chunk-size-limit=256M',
@@ -121,23 +134,25 @@ class Mounter {
       '--poll-interval=0',
       '--timeout=2h',
       '--contimeout=30s',
-      '--low-level-retries=20',
+      // reads: the app already retries, more rounds would prolong a freeze. Direct mode has no other upload retry.
+      `--low-level-retries=${comCache ? 3 : 10}`,
       '--transfers=2',
       `--cache-dir=${this.cacheDir}`,
-      `--volname=${label || 'Tele2Drive'}`,
+      `--volname=${nomeUnidade(label)}`,
       '-o', 'FileSystemName=Tele2Drive',
       '--log-level=NOTICE',
       '--no-checksum',
-      `--config=${this._emptyConf()}`,
+      `--config=${this._conf({ nome, port, token })}`,
     ];
     // Remote control on loopback, cache mode only: lets the app list the pending upload queue
     // (vfs/queue) and cancel an item by removing it from the mount. Random password per mount.
-    let rc = null;
+    let rc = null, rcEnv = {};
     if (comCache) {
       const rcPort = await portaLivre();
       const rcUser = 'tele2drive';
       const rcPass = crypto.randomBytes(16).toString('hex');
-      args.push('--rc', `--rc-addr=127.0.0.1:${rcPort}`, `--rc-user=${rcUser}`, `--rc-pass=${rcPass}`);
+      args.push('--rc', `--rc-addr=127.0.0.1:${rcPort}`);
+      rcEnv = { RCLONE_RC_USER: rcUser, RCLONE_RC_PASS: rcPass };
       rc = { url: `http://127.0.0.1:${rcPort}`, auth: 'Basic ' + Buffer.from(`${rcUser}:${rcPass}`).toString('base64') };
     }
     this.log('Mounting with rclone at', `${letter}:`, comCache ? '(with disk cache)' : '(direct upload, no disk cache)');
@@ -145,14 +160,14 @@ class Mounter {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
       // Belt and braces: some rclone code paths use os.TempDir() instead of --temp-dir.
-      env: { ...process.env, TMPDIR: tmpRclone, TEMP: tmpRclone, TMP: tmpRclone },
+      env: { ...process.env, ...rcEnv, TMPDIR: tmpRclone, TEMP: tmpRclone, TMP: tmpRclone },
     });
     this.proc = proc;
     this.rc = rc;
     let lastErr = '';
     // avisos normais do modo direto (o Windows tenta reservar o tamanho do arquivo antes de copiar)
     const RUIDO = /can't change size without --vfs-cache-mode|is recommended for this remote|symlinks not supported|have no hashes in common/i;
-    const onData = (d) => { for (const s of d.toString().split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) { if (RUIDO.test(s)) continue; lastErr = s; this.log('[rclone]', s); } };
+    const onData = (d) => { for (const s of d.toString().split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) { if (RUIDO.test(s)) continue; lastErr = s; this.log('[rclone]', s); const f = /ERROR : (.+?): WriteFileHandle\.Write: /.exec(s); if (f && this.onFalhaEscrita) this.onFalhaEscrita('/' + f[1]); } };
     proc.stdout.on('data', onData);
     proc.stderr.on('data', onData);
     let exited = false;
@@ -217,4 +232,4 @@ class Mounter {
   }
 }
 
-module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo };
+module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo, nomeCache, nomeUnidade };

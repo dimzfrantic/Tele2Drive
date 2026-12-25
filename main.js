@@ -8,6 +8,7 @@ const { validarChave } = require('./src/telegram');
 const { spawn } = require('child_process');
 const { winfspInstalled } = require('./src/mount');
 const atualizacao = require('./src/atualizacao');
+const { criarAtalho, argsInicio } = require('./src/atalho');
 
 // The public build ships without an app key, so it keeps its own data folder: it can sit next
 // to the personal build without sharing settings, login or index. This must run BEFORE the
@@ -193,8 +194,9 @@ async function doMount(letter) {
 
 async function quitApp() {
   const busy = engine && engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo');
-  if (busy) {
-    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: 'Files are being sent to Telegram right now. If you quit, those copies are interrupted and Windows will warn that they did not finish: just copy them again later.' });
+  const naFila = !!(engine && engine.mounter.rc); // disk cache: nothing is lost by quitting
+  if (busy || (naFila && (engine._filaRclone || []).length)) {
+    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: naFila ? 'Some files are not on Telegram yet. If you quit, they stay on this computer and the upload continues the next time you open Tele2Drive.' : 'Files are being sent to Telegram right now. If you quit, those copies are interrupted and Windows will warn that they did not finish: just copy them again later.' });
     if (r.response === 0) return;
   }
   quitting = true;
@@ -213,6 +215,8 @@ app.whenReady().then(async () => {
   });
   // depois de qualquer login (QR, telefone ou reconexão) monta a unidade sozinho
   engine.onLoggedIn = () => { if (config.autoMount !== false) doMount().then(() => engine.refreshLetters()).catch(() => {}); };
+  engine.auto.sugestao = path.join(app.getPath('downloads'), 'Upload to drive');
+  engine.onTravada = () => { if (tray) tray.displayBalloon({ title: 'Tele2Drive', content: 'Telegram stopped answering, so the drive was disconnected to keep Windows from freezing. Your files are safe. Open Tele2Drive to mount it again.', iconType: 'warning' }); };
   createWindow();
   tray = new Tray(nativeImage.createFromPath(iconPath));
   tray.on('click', () => { win.show(); win.focus(); });
@@ -275,19 +279,31 @@ ipcMain.handle('salvarSync', wrap((o) => engine.salvarSync(o)));
 ipcMain.handle('sincronizar', wrap(() => { engine.sincronizar().catch((e) => send('erro', traduz(e))); return true; }));
 ipcMain.handle('buscarMudancas', wrap(() => engine.buscarMudancas()));
 ipcMain.handle('reativarPasta', wrap((k) => engine.reativarPasta(k)));
+ipcMain.handle('restaurarLixeira', wrap((id) => engine.restaurarLixeira(id)));
+ipcMain.handle('apagarDaLixeira', wrap((id) => engine.apagarDaLixeira(id)));
+ipcMain.handle('esvaziarLixeira', wrap(() => engine.esvaziarLixeira()));
 ipcMain.handle('esquecerPasta', wrap((k) => engine.esquecerPasta(k)));
 ipcMain.handle('sair', wrap(async () => { await engine.logout(); }));
+ipcMain.handle('autoEscolher', wrap(async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Folder to upload from', properties: ['openDirectory', 'createDirectory'], defaultPath: (config.pastaAuto && config.pastaAuto.origem) || app.getPath('downloads') });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+}));
+ipcMain.handle('autoLigar', wrap((o) => engine.auto.ligar(o || {})));
+ipcMain.handle('autoDesligar', wrap(() => engine.auto.desligar()));
+ipcMain.handle('autoIgnorados', wrap(() => engine.auto.enviarIgnorados()));
+ipcMain.handle('criarAtalho', wrap(() => criarAtalho({ app, shell }, __dirname)));
 ipcMain.handle('abrirDados', wrap(() => shell.openPath(dataDir)));
 ipcMain.handle('validarChaveApi', wrap((id, hash) => validarChave(id, hash)));
 ipcMain.handle('salvarChaveApi', wrap((id, hash) => engine.setApiKey(id, hash)));
 ipcMain.handle('limparChaveApi', wrap(() => engine.clearApiKey()));
-const LOGIN_ITEM = { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--oculto'] };
+const LOGIN_ITEM = { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: argsInicio(app.isPackaged, __dirname) };
 ipcMain.handle('opcoes', wrap(() => ({
   autoMount: config.autoMount !== false,
   autoStart: app.getLoginItemSettings(LOGIN_ITEM).openAtLogin,
   cacheSizeGB: config.cacheSizeGB || 10,
   miniaturas: config.miniaturas !== false,
-  modoEnvio: config.modoEnvio === 'cache' ? 'cache' : 'direto',
+  modoEnvio: engine._modoEnvio(),
+  nomeUnidade: config.nomeUnidade || 'Tele2Drive',
   cachePreviasMB: engine._limitePrevias(),
   pastaCache: engine._pastaCache(),
   pastaCachePadrao: !config.pastaCache,
@@ -299,7 +315,7 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
   if ('miniaturas' in o) engine.setMiniaturas(o.miniaturas);
   if ('autoStart' in o) app.setLoginItemSettings({ openAtLogin: !!o.autoStart, ...LOGIN_ITEM });
   saveConfig(config);
-  const remontar = engine.setOpcoesCache({ modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache });
+  const remontar = engine.setOpcoesCache({ nomeUnidade: o.nomeUnidade, modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache });
   if (remontar) {
     const ocupado = engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando');
     if (ocupado) return { remontar: 'depois' };

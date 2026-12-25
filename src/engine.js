@@ -6,12 +6,14 @@ const crypto = require('crypto');
 const { IndexStore } = require('./index-store');
 const { TelegramStorage } = require('./telegram');
 const { DriveServer } = require('./webdav');
-const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo } = require('./mount');
+const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo, nomeCache, nomeUnidade } = require('./mount');
 const { lerChaveEmbutida } = require('./chave-api');
 const QRCode = require('qrcode');
 const { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal } = require('./sync');
 const { Pastas } = require('./pastas');
 const { Miniaturas } = require('./miniaturas');
+const { Lixeira } = require('./lixeira');
+const { PastaAuto } = require('./pasta-auto');
 const cifra = require('./cifra');
 
 function normalizaTelefone(p) {
@@ -48,7 +50,8 @@ class Engine {
     this.index = new IndexStore(path.join(dataDir, 'indice.json'));
     this.server = null;
     this.mounter = new Mounter({ rclonePath, cacheDir: path.join(this._pastaCache(), 'cache'), log: this.log });
-    this.mounter.onUnexpectedExit = () => { this.miniaturas.parar(); this._pararFilaRclone(); this.log('The drive was unmounted unexpectedly.'); this._emit(); };
+    this.mounter.onFalhaEscrita = (p) => { if (this.server) this.server.falhaEscrita(p); };
+    this.mounter.onUnexpectedExit = () => { this.miniaturas.parar(); this._pararFilaRclone(); this._pararVigia(); this.log('The drive was unmounted unexpectedly.'); this._emit(); };
     this.miniaturas = new Miniaturas({ dir: dataDir, index: this.index, letra: () => (this.mounter.mode === 'rclone' ? this.mounter.letter : null), log: this.log, onChange: () => this._emit() });
     this.user = null;
     // reconectando | desconectado | aguardando-qr | aguardando-codigo | aguardando-senha | conectado | montado
@@ -57,17 +60,22 @@ class Engine {
     this._backingUp = false;
     this._filaRclone = [];
     this._filaTimer = null;
+    this.limiteTravada = 60 * 1000; // safety disconnect: reads without any data for this long
     this.index.onChange = () => { this._scheduleBackup(); this._emit(); };
     this.pastas = new Pastas(this);
+    this.lixeira = new Lixeira(this);
+    this.auto = new PastaAuto(this);
   }
 
   /** Onde ficam os caches (padrão: pasta de dados; a pessoa pode escolher outro disco em Opções). */
   _pastaCache() { return this.config.pastaCache || this.dataDir; }
+  /** 'cache' (default) or 'direto', when the person chose it in Options. */
+  _modoEnvio() { return this.config.modoEnvio === 'direto' ? 'direto' : 'cache'; }
   _limitePrevias() { const mb = this.config.cachePreviasMB; return mb === undefined || mb === null ? 1024 : Math.max(0, Number(mb) || 0); }
 
   async refreshLetters() { this._letters = await freeLetters(this.mounter.letter); this._emit(); return this._letters; }
 
-  _emit() { clearTimeout(this._emitT); this._emitT = setTimeout(() => this.onState(this.state()), 100); }
+  _emit() { clearTimeout(this._emitT); this._emitT = setTimeout(() => this.onState(this.state()), 250); }
 
   state() {
     const s = this.index.stats();
@@ -83,7 +91,9 @@ class Engine {
       mounted: this.mounter.letter ? { letter: this.mounter.letter, mode: this.mounter.mode } : null,
       letter: this.config.letter || 'T',
       cacheSizeGB: this.config.cacheSizeGB || 10,
-      modoEnvio: this.config.modoEnvio === 'cache' ? 'cache' : 'direto',
+      modoEnvio: this._modoEnvio(),
+      lixeira: this.lixeira.lista(),
+      auto: this.auto.info(),
       pastaCache: this._pastaCache(),
       cachePreviasMB: this._limitePrevias(),
       cifra: this._cifraInfo(),
@@ -129,7 +139,7 @@ class Engine {
     t.cancelar();
     // Cache mode: the PUT in flight comes from rclone's write-back. Aborting it alone would only make
     // rclone retry, so drop the cached file too; one click cancels the upload for good.
-    if (this.config.modoEnvio === 'cache' && this.mounter.rc && t.path) {
+    if (this.mounter && this.mounter.rc && t.path) {
       try {
         await this.mounter.cancelarPendente(t.path.replace(/^\//, ''));
         this.log('Upload cancelled:', t.path);
@@ -174,6 +184,35 @@ class Engine {
   _pararFilaRclone() {
     if (this._filaTimer) { clearInterval(this._filaTimer); this._filaTimer = null; }
     this._filaRclone = [];
+  }
+
+  // ---------- Safety disconnect ----------
+  // While Telegram does not answer, every program reading the drive hangs (Explorer included) and
+  // rclone spins on the CPU. If that lasts, unmount: Windows recovers and the files stay on Telegram.
+  _iniciarVigia() {
+    this._pararVigia();
+    this._tVigia = setInterval(() => { this._vigiar().catch((e) => this.log('Safety disconnect failed:', e.message)); }, Math.min(5000, this.limiteTravada / 4));
+    if (this._tVigia.unref) this._tVigia.unref();
+  }
+
+  _pararVigia() { clearInterval(this._tVigia); this._tVigia = null; this._avisouEnvio = false; }
+
+  async _vigiar() {
+    if (!this.server || !this.mounter.letter || this._desmontando) return false;
+    if (this.server.paradoHa() < this.limiteTravada) { this._avisouEnvio = false; return false; }
+    // never cut an upload that is still moving
+    const enviando = [...this.server.active.values()].some((a) => a.type === 'enviando' && Date.now() - (a.mudou || a.started) < this.limiteTravada);
+    if (enviando) { // files waiting in the disk cache are safe: they continue on the next mount
+      if (!this._avisouEnvio) { this._avisouEnvio = true; this.log('The drive is stuck, but an upload is pending: not disconnecting.'); }
+      return false;
+    }
+    this._desmontando = true;
+    try {
+      this.log('Telegram stopped answering: disconnecting the drive so Windows does not freeze. Mount it again when the connection is back.');
+      await this.unmount();
+    } finally { this._desmontando = false; }
+    if (this.onTravada) this.onTravada();
+    return true;
   }
 
   _newClient(session) {
@@ -430,6 +469,7 @@ class Engine {
     this.status = 'conectado';
     await this._startServer();
     this._iniciarTimers();
+    this.auto.iniciar();
     this._emit();
     if (this.onLoggedIn) this.onLoggedIn();
   }
@@ -604,7 +644,29 @@ class Engine {
     this._tSync1 = setTimeout(auto, 21 * 1000);
     const pastas = () => { if (!this._sync) this.cicloPastas(false).catch((e) => this.log('Folders:', e.errorMessage || e.message)); };
     this._tPastas = setInterval(pastas, 2 * 60 * 1000);
+    this._tRapido = setInterval(() => this.checarRapido(), 15 * 1000);
     this._tPastas1 = setTimeout(pastas, 10 * 1000);
+  }
+
+  /** Every 15 s: files sent to the folder channels (from the phone) show up without waiting for the full cycle. */
+  async checarRapido() {
+    if (this._rapido || this._sync || !this.tg || !this.tg.peer || Date.now() < (this._rapidoApos || 0)) return false;
+    this._rapido = true;
+    try {
+      const novo = await this.pastas.temNovidade();
+      this._rapidoErro = null;
+      if (!novo) return false;
+      await this._serial(() => this.pastas.importar());
+      this._emit();
+      return true;
+    } catch (e) {
+      // the full cycle still runs every 2 minutes; if Telegram asks to slow down, obey
+      this._rapidoApos = Date.now() + Math.max(60, e.seconds || 0) * 1000;
+      const m = e.errorMessage || e.message;
+      if (m !== this._rapidoErro) this.log('Quick check for new files failed, trying again later:', m);
+      this._rapidoErro = m;
+      return false;
+    } finally { this._rapido = false; }
   }
 
   /** Pastas = canais: cria canais de pastas novas, detecta canais novos, traz o que chegou nos canais. */
@@ -623,12 +685,17 @@ class Engine {
       const deviaReconciliar = completo || !this._ultimaReconciliacao || (Date.now() - this._ultimaReconciliacao >= 5 * 60 * 1000);
       if (deviaReconciliar) {
         this._ultimaReconciliacao = Date.now();
+        await this.lixeira.esvaziar(true);
         await this.pastas.verificarApagados();
         await reconciliarMensagensPrincipal(this.tg, this.index, this.log, (p) => this.apagarOrfas(p));
       }
       this._emit();
     });
   }
+
+  async restaurarLixeira(id) { return this._serial(() => this.lixeira.restaurar(id)); }
+  async apagarDaLixeira(id) { return this._serial(() => this.lixeira.apagar(id)); }
+  async esvaziarLixeira() { return this._serial(() => this.lixeira.esvaziar(false)); }
 
   esquecerPasta(chave) {
     const r = this.pastas.esquecer(chave);
@@ -648,7 +715,7 @@ class Engine {
 
   _pararTimers() {
     this._parando = true;
-    clearInterval(this._tBusca); clearInterval(this._tSync); clearTimeout(this._tSync1); clearInterval(this._tPastas); clearTimeout(this._tPastas1);
+    clearInterval(this._tBusca); clearInterval(this._tSync); clearTimeout(this._tSync1); clearInterval(this._tPastas); clearTimeout(this._tPastas1); clearInterval(this._tRapido);
   }
 
   async _startServer() {
@@ -657,7 +724,7 @@ class Engine {
     const pa = this.pastas;
     this.server = new DriveServer({
       index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(),
-      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
+      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), aoApagar: (p) => this.lixeira.guardar(p), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
     });
     await this.server.listen(0);
     this.log('Local server ready on port', this.server.port);
@@ -673,11 +740,12 @@ class Engine {
       const pref = this.config.letter || 'T';
       if (!livres.includes(pref) && livres.length) { this.config.letter = livres.includes('T') ? 'T' : livres[livres.length - 1]; this.saveConfig(this.config); }
     }
-    const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: 'Tele2Drive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache' });
+    const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: this.config.nomeUnidade, cacheSizeGB: this.config.cacheSizeGB, comCache: this._modoEnvio() === 'cache', conta: this.config.channel && this.config.channel.id });
     this.status = 'montado';
     if (r.mode === 'rclone' && this.config.miniaturas !== false) this.miniaturas.iniciar();
     this._iniciarFilaRclone();
-    this._limparDisco(r.mode === 'rclone' && this.config.modoEnvio === 'cache');
+    this._iniciarVigia();
+    this._limparDisco(r.mode === 'rclone' && this._modoEnvio() === 'cache');
     this.log(`Drive ${r.letter}: mounted (${r.mode === 'rclone' ? 'full mode' : 'native mode'}).`);
     this._emit();
     return this.state();
@@ -686,14 +754,7 @@ class Engine {
   /** Libera espaço: caches antigos do rclone e arquivos temporários de versões anteriores. */
   async _limparDisco(emUso) {
     try {
-      // no modo com cache, a pasta da montagem atual é a mais nova: mantém só ela
-      let manter = null;
-      if (emUso) {
-        const d = path.join(this.mounter.cacheDir, 'vfs');
-        const ps = await fs.promises.readdir(d).catch(() => []);
-        let maior = 0;
-        for (const p of ps) { const st = await fs.promises.stat(path.join(d, p)).catch(() => null); if (st && st.mtimeMs > maior) { maior = st.mtimeMs; manter = p; } }
-      }
+      const manter = emUso ? nomeCache(this.config.channel && this.config.channel.id) : null;
       const dirs = new Set([path.join(this.mounter.cacheDir), path.join(this.dataDir, 'cache')]);
       let total = { apagados: 0, bytes: 0, mantidas: 0 };
       for (const d of dirs) { const r = await limparCacheAntigo(d, manter); total.apagados += r.apagados; total.bytes += r.bytes; total.mantidas += r.mantidas; }
@@ -704,6 +765,7 @@ class Engine {
   }
 
   async unmount() {
+    this._pararVigia();
     this.miniaturas.parar();
     this._pararFilaRclone();
     await this.mounter.unmount();
@@ -735,13 +797,18 @@ class Engine {
 
   /**
    * Opções de cache/envio. Devolve true se a unidade precisa ser remontada para valer.
-   * modoEnvio: 'direto' (padrão, nada no disco) | 'cache' (cópia rápida, guarda no disco).
+   * modoEnvio: 'cache' (default: fast copy, uploads in the background) | 'direto' (no cache).
    */
-  setOpcoesCache({ modoEnvio, cachePreviasMB, pastaCache }) {
+  setOpcoesCache({ modoEnvio, cachePreviasMB, pastaCache, nomeUnidade: nome }) {
     let remontar = false;
+    if (nome !== undefined) {
+      const n = nomeUnidade(nome);
+      if (nomeUnidade(this.config.nomeUnidade) !== n) remontar = true;
+      this.config.nomeUnidade = n;
+    }
     if (modoEnvio !== undefined) {
       const m = modoEnvio === 'cache' ? 'cache' : 'direto';
-      if ((this.config.modoEnvio === 'cache' ? 'cache' : 'direto') !== m) remontar = true;
+      if (this._modoEnvio() !== m) remontar = true;
       this.config.modoEnvio = m;
     }
     if (pastaCache !== undefined) {
@@ -751,7 +818,7 @@ class Engine {
         this.config.pastaCache = nova || undefined;
         this.mounter.cacheDir = path.join(this._pastaCache(), 'cache');
         if (this.tg && this.tg.previas) { this.tg.previas.limpar().catch(() => {}); }
-        remontar = remontar || this.config.modoEnvio === 'cache';
+        remontar = remontar || this._modoEnvio() === 'cache';
         this._trocarPrevias = true;
       }
     }
@@ -791,8 +858,8 @@ class Engine {
       } catch (e) { this.log('Could not check the channel index:', e.message); }
       const old = this.config.lastBackupMsgId;
       const json = this.index.toJSON();
+      clearTimeout(this._backupTimer); this._backupTimer = null; // a change made during the upload schedules the next one
       const id = await this.tg.backupIndex(json);
-      clearTimeout(this._backupTimer); this._backupTimer = null;
       this.config.lastBackupMsgId = id;
       this.saveConfig(this.config);
       this._gravarBase(json);
@@ -816,6 +883,8 @@ class Engine {
 
   async shutdown() {
     this._pararTimers();
+    this.auto.parar();
+    this._pararVigia();
     this.miniaturas.parar();
     await this.mounter.unmount().catch(() => {});
     if (this.index.rev && this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; await this.backupNow().catch(() => {}); }

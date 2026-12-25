@@ -6,6 +6,7 @@
 //  2) mescla o índice entre computadores (merge de 3 vias: base, local, remoto).
 const path = require('path');
 const { keyOf } = require('./index-store');
+const { mesclarLixeira } = require('./lixeira');
 
 const PASTA_RAIZ = '/Telegram';
 
@@ -132,6 +133,8 @@ function mesclarMeta(base, local, remoto) {
     chats[k] = esc;
   }
   out.sync = { ...(remoto?.sync || {}), ...(local?.sync || {}), chats };
+  out.lixeira = mesclarLixeira(base?.lixeira, local?.lixeira, remoto?.lixeira);
+  if (!out.lixeira.length) delete out.lixeira;
   // chave de criptografia: vale a mais nova (troca de senha feita em outro PC)
   if (local?.cifra || remoto?.cifra) out.cifra = (local?.cifra?.at || 0) >= (remoto?.cifra?.at || 0) ? (local?.cifra || remoto.cifra) : remoto.cifra;
   // pastas = canais: junta por canal (a mais recente vence; lastId = maior)
@@ -185,7 +188,7 @@ function mesclarIndices(base, local, remoto) {
   else delete meta.tombstones;
   const nodes = [...out.values()];
   let igual = nodes.length === R.size && nodes.every((n) => assinatura(R.get(keyOf(n.path))) === assinatura(n));
-  if (igual) igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {}) && JSON.stringify(meta.cifra || null) === JSON.stringify(remoto?.meta?.cifra || null) && JSON.stringify(meta.tombstones || {}) === JSON.stringify(remoto?.meta?.tombstones || {});
+  if (igual) igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {}) && JSON.stringify(meta.cifra || null) === JSON.stringify(remoto?.meta?.cifra || null) && JSON.stringify(meta.lixeira || []) === JSON.stringify(remoto?.meta?.lixeira || []) && JSON.stringify(meta.tombstones || {}) === JSON.stringify(remoto?.meta?.tombstones || {});
   return {
     json: { app: 'xerife-teledisco', version: 1, rev: Math.max(local?.rev || 0, remoto?.rev || 0) + (igual ? 0 : 1), nodes, meta },
     igualAoRemoto: igual,

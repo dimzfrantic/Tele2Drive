@@ -152,6 +152,27 @@
       <div class="convs" id="listaPastas"><p class="vazio">No folders yet. Create a folder in the drive or a private channel on Telegram.</p></div>
     </div>
     <div class="cartao">
+      <h2>Auto-upload folder</h2>
+      <p class="dica">Every finished file that lands in this folder of your PC goes to the drive by itself. In your torrent program, use it as the folder for <b>completed</b> downloads and keep unfinished ones in another folder.</p>
+      <p class="dica caminho" id="autoOrigem"></p>
+      <div class="acoes"><button class="sec" id="btAutoEscolher">Choose another folder...</button></div>
+      <label>Save in this folder of the drive<input id="autoDestino" type="text" maxlength="100" placeholder="Downloads" autocomplete="off" spellcheck="false"></label>
+      <label class="chave"><input type="checkbox" id="autoApagar"> Delete each file from this PC once it is confirmed on Telegram (a torrent stops sharing it)</label>
+      <div class="sync-status" id="autoStatus">Off.</div>
+      <div class="acoes">
+        <button class="prim" id="btAutoLigar">Turn on</button>
+        <button class="sec oculto" id="btAutoDesligar">Turn off</button>
+        <button class="sec oculto" id="btAutoIgnorados">Upload skipped files too</button>
+      </div>
+      <p class="erro-inline oculto"></p>
+    </div>
+    <div class="cartao">
+      <h2>Recycle bin</h2>
+      <p class="dica">Files you delete on the drive stay here for 30 days. Then they are deleted from Telegram for good.</p>
+      <div class="convs" id="listaLixeira"><p class="vazio">The recycle bin is empty.</p></div>
+      <div class="acoes"><button class="sec oculto" id="btEsvaziarLixeira">Empty recycle bin</button></div>
+    </div>
+    <div class="cartao">
       <h2>Chats to sync</h2>
       <p class="dica">Pick where to bring files from (they go into the Telegram folder). Your private channels don't show up here because they already became folders.</p>
       <div class="linha">
@@ -174,9 +195,11 @@
     <div class="cartao">
       <label class="chave"><input type="checkbox" id="optAutoMount"> Mount the drive automatically on startup</label>
       <label class="chave"><input type="checkbox" id="optAutoStart"> Start with Windows (minimized to the tray)</label>
+      <label>Drive name in File Explorer<input id="optNome" type="text" maxlength="32" placeholder="Tele2Drive" autocomplete="off" spellcheck="false"></label>
+      <div class="acoes"><button class="sec" id="btAtalho">Create desktop shortcut</button></div>
       <h2>How copies go to Telegram</h2>
-      <label class="chave opcao"><input type="radio" name="modoEnvio" value="direto"><span><b>Direct upload (recommended)</b><br><small>The file goes straight to Telegram while you copy. Nothing is stored on drive C:. The Windows copy window moves at the real upload pace, so it can take longer.</small></span></label>
-      <label class="chave opcao"><input type="radio" name="modoEnvio" value="cache"><span><b>With disk cache</b><br><small>The copy finishes fast and the upload continues in the background. It also lets you edit files right on the drive (Word, Excel). It uses space in the cache folder.</small></span></label>
+      <label class="chave opcao"><input type="radio" name="modoEnvio" value="cache"><span><b>With disk cache (recommended)</b><br><small>The copy finishes fast and the upload continues in the background, trying again until it works, even after you reopen the app. It also lets you edit files right on the drive (Word, Excel). It uses space in the cache folder.</small></span></label>
+      <label class="chave opcao"><input type="radio" name="modoEnvio" value="direto"><span><b>Direct upload</b><br><small>Uploads each file as soon as it is copied and keeps nothing afterwards. Some copies can fail partway: check that each file arrived before you delete the original.</small></span></label>
       <label id="lblCache" class="oculto">Maximum upload cache size (GB)<input id="optCache" type="number" min="1" max="500"></label>
       <h2>Read cache (icons and thumbnails)</h2>
       <p class="dica">Stores only the beginning of each file (what Windows uses for thumbnails and file information), so folders open fast. Choose how much space it may use.</p>

@@ -24,6 +24,7 @@ class FakeTG {
   novoEnvio({ nome, ref }) { const ch = []; return { escrever: async (b) => { ch.push(Buffer.from(b)); }, concluir: async (caption) => { const d = Buffer.concat(ch); return { msgId: this.postar(ref, nome, d, caption), size: d.length }; }, cancelar() {} }; }
   async deleteMessages(ids, ref) { const b = this._box(ref); ids.forEach((i) => { b.msgs.delete(i); this.apagadas.push((ref ? ref.id : 'tdc') + ':' + i); }); }
   async encaminhar(de, ids, para) { const s = this._box(de), d = this._box(para); return ids.map((i) => { const m = s.msgs.get(i); if (!m) return null; const id = d.n++; d.msgs.set(id, { ...m, id }); return id; }); }
+  async ultimasMensagens(refs) { this.rapidas = (this.rapidas || 0) + 1; return new Map(refs.map((r) => [String(r.id), Math.max(0, ...this._box(r).msgs.keys())])); }
   async mensagensExistem(ref, ids) { const b = this._box(ref); return ids.map((i) => b.msgs.has(i)); }
   async canalExiste(ref) { return this.canais.has(String(ref.id)); }
   async meusCanais() { return [...this.canais.values()].map((c) => ({ id: c.id, hash: c.hash, title: c.title })); }
@@ -189,6 +190,32 @@ function req(port, method, p, body, headers = {}) {
   await pa.importar();
   assert.ok(!index.get('/TombCh/old.txt'), 'importar skips file blocked by newer tombstone');
   console.log('OK: importar respects tombstones');
+
+  // 12) quick check: a file sent from the phone shows up, and quiet checks do not read the channels
+  const { Engine } = require('../src/engine');
+  const { TelegramStorage } = require('../src/telegram');
+  const { Api } = require('telegram');
+  let lidos = 0;
+  const varrer = tg.varrerCanal.bind(tg);
+  tg.varrerCanal = (...a) => { lidos++; return varrer(...a); };
+  tg.peer = {};
+  const eng = { tg, pastas: pa, log() {}, _emit() {}, _serial: (f) => f() };
+  const rapido = () => Engine.prototype.checarRapido.call(eng);
+  await rapido();
+  lidos = 0;
+  assert.strictEqual(await rapido(), false);
+  assert.strictEqual(lidos, 0, 'nothing new: channels are not read');
+  tg.postar(tombCh, 'from-phone.jpg', Buffer.from('IMG'), '');
+  assert.strictEqual(await rapido(), true);
+  assert.ok(index.get('/TombCh/from-phone.jpg'), 'file from the phone is on the drive');
+  assert.strictEqual(await rapido(), false);
+  tg.ultimasMensagens = async () => { throw Object.assign(new Error('FLOOD'), { seconds: 90 }); };
+  assert.strictEqual(await rapido(), false);
+  assert.ok(eng._rapidoApos - Date.now() > 80000, 'obeys the wait Telegram asks for');
+  const real = new TelegramStorage({ apiId: 1, apiHash: 'a'.repeat(32), session: '' });
+  real.client.invoke = async (r) => { assert.ok(r.getBytes().length > 20); return { dialogs: [new Api.Dialog({ peer: new Api.PeerChannel({ channelId: require('big-integer')(77) }), topMessage: 5, readInboxMaxId: 0, readOutboxMaxId: 0, unreadCount: 0, unreadMentionsCount: 0, unreadReactionsCount: 0, notifySettings: new Api.PeerNotifySettings({}) })] }; };
+  assert.strictEqual((await real.ultimasMensagens([{ type: 'channel', id: '77', hash: '123' }])).get('77'), 5);
+  console.log('OK: quick check brings new files without reading quiet channels');
 
   await srv.close();
   fs.rmSync(tmp, { recursive: true, force: true });

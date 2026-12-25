@@ -103,6 +103,8 @@ class Pastas {
     const top = this.topo(p);
     const e = this.entrada(top);
     if (!e || norm(p) !== top || e.off) return false;
+    // encryption data and split files cannot be rebuilt from the channel: keep them for reativar()
+    e.guardados = this.index.arquivosEm(p).filter((n) => n.parts && n.parts.length).map(({ path: c, size, parts, mtime }) => ({ path: c, size, parts, mtime }));
     e.off = true; e.at = Date.now();
     this.index.changed();
     this.log(`Folder "${baseOf(top)}" removed from the drive. The channel "${e.title}" and the files stay on Telegram (you can bring it back in the Sync tab).`);
@@ -219,10 +221,26 @@ class Pastas {
     }
   }
 
+  /** Quick check: is there any message newer than on the last quick check? The first run only counts what importar() has not read. */
+  async temNovidade() {
+    const es = Object.values(this.mapa()).filter((e) => !e.off);
+    if (!es.length) return false;
+    const topo = await this.tg.ultimasMensagens(es.map((e) => e.ref));
+    this._topo = this._topo || new Map();
+    let novo = false;
+    for (const e of es) {
+      const id = String(e.ref.id), t = topo.get(id) || 0;
+      if (t > (this._topo.has(id) ? this._topo.get(id) : e.lastId || 0)) novo = true;
+      this._topo.set(id, t);
+    }
+    return novo;
+  }
+
   /** Traz para as pastas o que foi enviado direto nos canais (pelo celular, por exemplo). */
   async importar() {
     const conhecidas = new Set();
     for (const n of this.index.nodes.values()) if (n.type === 'file') for (const pt of n.parts || []) conhecidas.add(tag(pt));
+    for (const x of this.index.meta.lixeira || []) for (const pt of x.parts || []) conhecidas.add(tag(pt)); // deleted on the drive
     let total = 0;
     for (const e of Object.values(this.mapa())) {
       if (e.off) continue;
@@ -237,7 +255,7 @@ class Pastas {
         if (legenda.startsWith('🔒 ')) continue; // arquivo cifrado enviado pela unidade: só o índice sabe o nome
         if (legenda.startsWith('📁 ')) {
           // enviado pela unidade (talvez em outro PC): espera o índice de lá; depois recupera no caminho original
-          if (/\(parte \d+(\/\d+)?\)$/.test(legenda)) continue;
+          if (/\((part|parte) \d+(\/\d+)?\)$/.test(legenda)) continue; // piece of a big file: useless alone
           if (Date.now() - msg.date * 1000 < ESPERA_LEGENDA) { menorAdiado = Math.min(menorAdiado, msg.id); continue; }
           const orig = norm(legenda.slice(2).trim());
           const rel = orig.split('/').slice(2).join('/');
@@ -319,14 +337,21 @@ class Pastas {
     e.off = false; e.lastId = 0; e.at = Date.now();
     this.index.clearTombstonesPrefix(p);
     this.index.mkdirp(p, true);
+    for (const f of e.guardados || []) {
+      if (this.index.get(f.path)) continue;
+      this.index.mkdirp(parentOf(f.path), true);
+      this.index.putFile(f.path, { size: f.size, parts: f.parts, mtime: f.mtime });
+    }
+    delete e.guardados;
     this.index.changed();
     return e;
   }
 
   lista() {
+    const porPasta = new Map(); // one pass over the index, not one per folder
+    for (const [k, n] of this.index.nodes) if (n.type === 'file') { const i = k.indexOf('/', 1); if (i > 0) { const t = k.slice(0, i); porPasta.set(t, (porPasta.get(t) || 0) + 1); } }
     return Object.entries(this.mapa()).map(([k, e]) => {
-      let arquivos = 0;
-      if (!e.off) for (const n of this.index.nodes.values()) if (n.type === 'file' && keyOf(n.path).startsWith(k + '/')) arquivos++;
+      const arquivos = e.off ? 0 : porPasta.get(k) || 0;
       return { chave: k, path: e.path, title: e.title, off: !!e.off, apagado: !!e.apagado, arquivos };
     }).sort((a, b) => a.path.localeCompare(b.path, 'pt-BR'));
   }

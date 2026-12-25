@@ -42,7 +42,41 @@ class DriveServer {
     // Direct mode: after the user cancels from the app, rclone retries the same PUT. Remember the
     // path briefly so the retry is refused (403, not retried) instead of quietly uploading the file.
     this.cancelados = new Map(); // path -> expiry (ms)
+    this.incompletos = new Map(); // path -> expiry (ms): the copy into rclone failed midway
     this.carenciaCancelado = 20000;
+    // Reads waiting on Telegram, for the safety disconnect (engine._vigiar)
+    this.esperando = 0;
+    this.travadoDesde = null;
+    this.fimEspera = 0;
+    this.folgaEspera = 20000; // a failed read retried within this time is the same stall
+  }
+
+  /** Marks one wait for data from Telegram; call the returned function with true when data arrived. */
+  _esperar() {
+    const agora = Date.now();
+    if (!this.travadoDesde || (!this.esperando && agora - this.fimEspera > this.folgaEspera)) this.travadoDesde = agora;
+    this.esperando++;
+    let fim = false;
+    return (chegou) => {
+      if (fim) return;
+      fim = true;
+      this.esperando--;
+      this.fimEspera = Date.now();
+      if (chegou) this.travadoDesde = this.esperando ? this.fimEspera : null;
+    };
+  }
+
+  /**
+   * rclone lost a block of this file. It collects the file on disk and uploads it when the copy closes,
+   * so it would still send the cut-off part as if it were complete: refuse that one upload.
+   */
+  falhaEscrita(caminho) { this.incompletos.set(caminho, Date.now() + 60 * 60 * 1000); }
+
+  /** For how long (ms) reads have been waiting with no data at all; 0 = fine. Slow players do not count. */
+  paradoHa() {
+    const agora = Date.now();
+    if (!this.travadoDesde || (!this.esperando && agora - this.fimEspera > this.folgaEspera)) return 0;
+    return agora - this.travadoDesde;
   }
 
   listen(port = 0) {
@@ -204,7 +238,8 @@ class DriveServer {
 
     const t = this._track('baixando', baseOf(node.path), end - start + 1);
     let aborted = false;
-    res.on('close', () => { aborted = true; });
+    let espera = null;
+    res.on('close', () => { aborted = true; if (espera) espera(false); }); // nobody is waiting any more
     try {
       let partStart = 0;
       for (const part of node.parts) {
@@ -212,8 +247,14 @@ class DriveServer {
         if (partEnd >= start && partStart <= end) {
           const s = Math.max(start, partStart) - partStart;
           const e = Math.min(end, partEnd) - partStart;
-          for await (const buf of this.storage.readRange(part, s, e)) {
-            if (aborted) break;
+          const leitura = this.storage.readRange(part, s, e);
+          for (;;) {
+            if (aborted) { await leitura.return(); break; }
+            espera = this._esperar();
+            const { value: buf, done } = await leitura.next();
+            espera(true);
+            if (done) break;
+            if (aborted) continue;
             t.done += buf.length;
             if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); }
             if (!res.write(buf)) await new Promise((r) => { const ok = () => { res.off('drain', ok); res.off('close', ok); r(); }; res.on('drain', ok); res.on('close', ok); });
@@ -224,6 +265,7 @@ class DriveServer {
       }
       res.end();
     } catch (e) {
+      if (espera) espera(e && e.code === 'ENOENT'); // "not found" is an answer too
       this.log('Failed to read', node.path, e.message);
       if (e && e.code === 'ENOENT' && !aborted && this.index.get(node.path)) {
         try {
@@ -249,6 +291,16 @@ class DriveServer {
         req.resume();
         res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
         return res.end('Upload cancelled');
+      }
+    }
+    const incompleto = this.incompletos.get(p);
+    if (incompleto) {
+      this.incompletos.delete(p);
+      if (incompleto > Date.now()) {
+        this.log('Copy failed midway, incomplete file not saved. Copy it again:', p);
+        req.resume();
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
+        return res.end('Incomplete copy');
       }
     }
     let parent = this.index.get(parentOf(p));
@@ -289,7 +341,7 @@ class DriveServer {
         const tam = total !== null ? Math.min(PART_SIZE, total - i * PART_SIZE) : null;
         const multi = nPartes === null ? null : nPartes > 1;
         const nomeTg = chave ? `${crypto.randomBytes(8).toString('hex')}.tdc` : (multi || (multi === null && i > 0) ? `${name}.parte${String(i + 1).padStart(3, '0')}` : name);
-        envio = this.storage.novoEnvio({ nome: nomeTg, tamanho: tam, ref, cifrar: chave, onProgress: (n) => { t.done = enviadoAntes + n; if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); } } });
+        envio = this.storage.novoEnvio({ nome: nomeTg, tamanho: tam, ref, cifrar: chave, onProgress: (n) => { t.done = enviadoAntes + n; t.mudou = Date.now(); if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); } } });
         noEnvio = 0;
       };
       const fechar = async () => {
@@ -370,6 +422,7 @@ class DriveServer {
 
   async _delete(req, res, p) {
     const manter = this.ganchos.antesDeApagar ? this.ganchos.antesDeApagar(p) : false;
+    if (!manter && this.ganchos.aoApagar) this.ganchos.aoApagar(p); // recycle bin: keeps the messages for a while
     const removed = this.index.remove(p);
     if (!manter) await this._deleteOrphans(removed);
     res.writeHead(204);

@@ -248,9 +248,20 @@ class IndexStore {
     return removed;
   }
 
+  /** All files inside p (or p itself, when it is a file). */
+  arquivosEm(p) {
+    const out = [];
+    const walk = (k) => { const n = this.nodes.get(k); if (!n) return; if (n.type === 'dir') for (const c of this.children.get(k) || []) walk(c); else out.push(n); };
+    walk(keyOf(p));
+    return out;
+  }
+
   /** Mensagens ainda usadas por algum arquivo (cópias compartilham mensagens). Conjunto de tagParte. */
   usedTags() {
     const s = new Set();
+    // the recycle bin and folders taken out of the drive can still be brought back
+    const guardados = [...(this.meta.lixeira || []), ...Object.values(this.meta.pastas || {}).flatMap((e) => (e && e.guardados) || [])];
+    for (const x of guardados) for (const pt of x.parts || []) s.add(tagParte(pt));
     for (const n of this.nodes.values()) if (n.type === 'file') for (const pt of n.parts || []) s.add(tagParte(pt));
     return s;
   }

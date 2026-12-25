@@ -77,7 +77,7 @@ function render(s) {
   } else {
     qrPedido = false;
     mostrar({ unidade: 'telaUnidade', sync: 'telaSync', opcoes: 'telaOpcoes', registro: 'telaRegistro' }[telaAtual]);
-    renderSync(s.sync);
+    renderSync(s.sync); desenharLixeira(s.lixeira || []); desenharAuto(s.auto);
   }
 
   // drive panel
@@ -192,7 +192,7 @@ $('btDesmontar').onclick = () => chamar($('btDesmontar'), 'desmontar');
 $('letra').addEventListener('focus', () => api.letras());
 
 let pastaCacheEscolhida; // undefined = unchanged; '' = default
-const modoEscolhido = () => (document.querySelector('input[name=modoEnvio]:checked') || {}).value || 'direto';
+const modoEscolhido = () => (document.querySelector('input[name=modoEnvio]:checked') || {}).value || 'cache';
 const atualizaModo = () => $('lblCache').classList.toggle('oculto', modoEscolhido() !== 'cache');
 document.querySelectorAll('input[name=modoEnvio]').forEach((r) => r.addEventListener('change', atualizaModo));
 async function carregarOpcoes() {
@@ -201,6 +201,7 @@ async function carregarOpcoes() {
   $('optAutoMount').checked = o.autoMount;
   $('optAutoStart').checked = o.autoStart;
   $('optCache').value = o.cacheSizeGB;
+  $('optNome').value = o.nomeUnidade || '';
   $('optMiniaturas').checked = o.miniaturas;
   document.querySelectorAll('input[name=modoEnvio]').forEach((r) => { r.checked = r.value === o.modoEnvio; });
   const sel = $('optPrevias');
@@ -216,12 +217,12 @@ $('btPastaCache').onclick = async () => {
 };
 $('btPastaPadrao').onclick = () => { pastaCacheEscolhida = ''; $('infoPastaCache').textContent = 'Default folder (click Save)'; };
 $('btSalvarOpc').onclick = async () => {
-  const o = { autoMount: $('optAutoMount').checked, autoStart: $('optAutoStart').checked, cacheSizeGB: Number($('optCache').value), miniaturas: $('optMiniaturas').checked, modoEnvio: modoEscolhido(), cachePreviasMB: Number($('optPrevias').value) };
+  const o = { nomeUnidade: $('optNome').value, autoMount: $('optAutoMount').checked, autoStart: $('optAutoStart').checked, cacheSizeGB: Number($('optCache').value), miniaturas: $('optMiniaturas').checked, modoEnvio: modoEscolhido(), cachePreviasMB: Number($('optPrevias').value) };
   if (pastaCacheEscolhida !== undefined) o.pastaCache = pastaCacheEscolhida;
   const r = await chamar($('btSalvarOpc'), 'salvarOpcoes', o);
   if (!r) return;
   pastaCacheEscolhida = undefined;
-  toast(r.remontar === 'feito' ? 'Options saved. The drive was remounted with the new mode.' : r.remontar === 'depois' ? 'Options saved. The new mode applies when the uploads finish and the drive is mounted again.' : 'Options saved.');
+  toast(r.remontar === 'feito' ? 'Options saved. The drive was remounted with the changes.' : r.remontar === 'depois' ? 'Options saved. The changes apply when the uploads finish and the drive is mounted again.' : 'Options saved.');
   carregarOpcoes();
 };
 
@@ -315,6 +316,7 @@ $('btCifraTrocar').onclick = async () => {
 $('btBackup').onclick = async () => { if (await chamar($('btBackup'), 'backup')) toast('Index saved to the channel.'); };
 $('btDados').onclick = () => api.abrirDados();
 $('btLimparPrevias').onclick = async () => { if (await chamar($('btLimparPrevias'), 'limparPrevias')) toast('Read cache cleared.'); };
+$('btAtalho').onclick = async () => { if (await chamar($('btAtalho'), 'criarAtalho')) toast('Shortcut created on the desktop.'); };
 $('btSair').onclick = async () => {
   if (!confirm('Sign out? The drive will be unmounted. The files stay in the Telegram channel.')) return;
   await chamar($('btSair'), 'sair');
@@ -345,6 +347,71 @@ function renderSync(sy) {
   $('syncProxima').textContent = !sy.auto ? 'Automatic sync is off.' : !sy.marcadas ? 'Select at least one chat for automatic sync to work.' : sy.proxima ? `Next sync: ${quando(Math.max(sy.proxima, Date.now()))}` : '';
   desenharPastas(sy.pastas || []);
 }
+let autoAssin = '', autoOrigem = '';
+function desenharAuto(a) {
+  if (!a) return;
+  const assin = JSON.stringify([a.ativa, a.origem, a.destino, a.apagar, a.sugestao]);
+  if (assin !== autoAssin) { // only when the saved settings change: never while typing
+    autoAssin = assin;
+    autoOrigem = a.origem || a.sugestao;
+    $('autoOrigem').textContent = autoOrigem;
+    $('autoDestino').value = a.destino;
+    $('autoApagar').checked = a.apagar;
+    $('btAutoLigar').textContent = a.ativa ? 'Save changes' : 'Turn on';
+    $('btAutoDesligar').classList.toggle('oculto', !a.ativa);
+  }
+  $('btAutoIgnorados').classList.toggle('oculto', !a.ativa || !a.ignorados);
+  const t = [];
+  if (a.enviando) t.push(`Uploading "${a.enviando}"` + (a.pendentes > 1 ? `, ${a.pendentes - 1} more waiting` : ''));
+  else if (a.pendentes) t.push(`${a.pendentes} file(s) waiting to upload`);
+  if (a.baixando) t.push(`${a.baixando} still downloading or just arrived`);
+  if (!t.length) t.push(a.ultimo ? `On. Last upload: "${a.ultimo}"` : 'On. Waiting for new files');
+  if (a.ignorados) t.push(`${a.ignorados} skipped (already there before, or cancelled)`);
+  $('autoStatus').textContent = a.ativa ? t.join(' · ') + (a.erro ? ` · ${a.erro}` : '') : 'Off.';
+}
+$('btAutoEscolher').onclick = async () => {
+  const p = await chamar($('btAutoEscolher'), 'autoEscolher');
+  if (typeof p === 'string') { autoOrigem = p; $('autoOrigem').textContent = p; }
+};
+$('btAutoLigar').onclick = async () => {
+  const o = { origem: autoOrigem, destino: $('autoDestino').value, apagar: $('autoApagar').checked };
+  if (o.apagar && !confirm(`Files in "${o.origem}" will be deleted from this PC, one by one, after each is confirmed on Telegram. Continue?`)) return;
+  if (await chamar($('btAutoLigar'), 'autoLigar', o)) toast('Auto-upload is on.');
+};
+$('btAutoDesligar').onclick = async () => { if (await chamar($('btAutoDesligar'), 'autoDesligar')) toast('Auto-upload is off.'); };
+$('btAutoIgnorados').onclick = async () => { if (confirm('Upload every skipped file in the folder too?')) await chamar($('btAutoIgnorados'), 'autoIgnorados'); };
+let lixeiraAssin = '[]';
+function desenharLixeira(lista) {
+  const assin = JSON.stringify(lista);
+  if (assin === lixeiraAssin) return;
+  lixeiraAssin = assin;
+  const el = $('listaLixeira');
+  $('btEsvaziarLixeira').classList.toggle('oculto', !lista.length);
+  el.innerHTML = lista.length ? '' : '<p class="vazio">The recycle bin is empty.</p>';
+  for (const f of lista) {
+    const row = document.createElement('div');
+    row.className = 'conv';
+    row.innerHTML = '<span class="t"></span><span class="tag"></span>';
+    row.querySelector('.t').textContent = f.path.slice(1);
+    row.querySelector('.tag').textContent = `${(f.size / 1048576).toFixed(1)} MB · deleted ${new Date(f.at).toLocaleDateString('en-US')}`;
+    const b = document.createElement('button');
+    b.className = 'sec'; b.textContent = 'Restore';
+    b.onclick = async () => { if (await chamar(b, 'restaurarLixeira', f.id)) toast('File back in the drive.'); };
+    row.appendChild(b);
+    const d = document.createElement('button');
+    d.className = 'sec'; d.textContent = 'Delete';
+    d.onclick = async () => {
+      if (!confirm(`Delete "${f.path.split('/').pop()}" from Telegram for good? This cannot be undone.`)) return;
+      if (await chamar(d, 'apagarDaLixeira', f.id)) toast('File deleted for good.');
+    };
+    row.appendChild(d);
+    el.appendChild(row);
+  }
+}
+$('btEsvaziarLixeira').onclick = async () => {
+  if (!confirm('Delete everything in the recycle bin from Telegram? This cannot be undone.')) return;
+  if (await chamar($('btEsvaziarLixeira'), 'esvaziarLixeira')) toast('Recycle bin emptied.');
+};
 let pastasAssin = '';
 function desenharPastas(lista) {
   const assin = JSON.stringify(lista);

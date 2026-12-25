@@ -38,7 +38,7 @@ function telegramFalso(tg) {
       return true;
     },
   };
-  tg.client.getSender = async () => sender;
+  tg._novoRemetente = async () => sender;
   tg.client.sendFile = async (peer, o) => {
     const f = o.file, k = f.id.toString();
     const partes = arquivos.get(k);

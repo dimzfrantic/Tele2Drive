@@ -141,5 +141,5 @@ details summary { cursor: pointer; color: var(--azul); font-size: 13px; margin-b
 
 #avisoWinfsp { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
 #avisoWinfsp span { flex: 1 1 320px; }
-#listaPastas .conv { cursor: default; }
+#listaPastas .conv, #listaLixeira .conv { cursor: default; }
 #listaPastas button { padding: 6px 12px; font-size: 12px; }
