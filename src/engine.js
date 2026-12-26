@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const { IndexStore } = require('./index-store');
 const { TelegramStorage } = require('./telegram');
 const { DriveServer } = require('./webdav');
-const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo } = require('./mount');
+const { cleanDriveName, Mounter, winfspInstalled, freeLetters, limparCacheAntigo } = require('./mount');
 const { lerChaveEmbutida } = require('./chave-api');
 const QRCode = require('qrcode');
 const { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal } = require('./sync');
@@ -82,6 +82,7 @@ class Engine {
       channel: this.config.channel ? { title: this.config.channel.title } : null,
       mounted: this.mounter.letter ? { letter: this.mounter.letter, mode: this.mounter.mode } : null,
       letter: this.config.letter || 'T',
+      driveName: cleanDriveName(this.config.driveName),
       cacheSizeGB: this.config.cacheSizeGB || 10,
       modoEnvio: this.config.modoEnvio === 'cache' ? 'cache' : 'direto',
       pastaCache: this._pastaCache(),
@@ -673,7 +674,7 @@ class Engine {
       const pref = this.config.letter || 'T';
       if (!livres.includes(pref) && livres.length) { this.config.letter = livres.includes('T') ? 'T' : livres[livres.length - 1]; this.saveConfig(this.config); }
     }
-    const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: 'Tele2Drive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache' });
+    const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: cleanDriveName(this.config.driveName), cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache' });
     this.status = 'montado';
     if (r.mode === 'rclone' && this.config.miniaturas !== false) this.miniaturas.iniciar();
     this._iniciarFilaRclone();
@@ -725,6 +726,16 @@ class Engine {
     if (!ligado) this.miniaturas.parar();
     else if (this.mounter.mode === 'rclone') this.miniaturas.iniciar(2000);
     this._emit();
+  }
+
+  /** Sets the drive's name in File Explorer. Returns true if the drive must be remounted. */
+  setDriveName(name) {
+    const novo = cleanDriveName(name);
+    if (cleanDriveName(this.config.driveName) === novo) return false;
+    this.config.driveName = novo;
+    this.saveConfig(this.config);
+    this._emit();
+    return !!this.mounter.letter && this.mounter.mode === 'rclone';
   }
 
   setCacheSize(gb) {

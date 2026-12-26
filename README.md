@@ -67,6 +67,7 @@ your PC", click **More info › Run anyway** (the program has no paid code-signi
   before it goes to Telegram. Only a scrambled file with a random name remains there — nobody can
   open it, not even Telegram itself. It only opens through Tele2Drive, with your account and your
   password. Off by default.
+- **Custom drive name:** choose what File Explorer calls the drive, under **Options**.
 - **Sync schedule:** every 5 minutes up to once a day, or daily at a time you choose.
 - **Files of any size:** split into parts of up to 2 GB without you noticing.
 - **Move, rename and copy without re-uploading anything:** only the index changes.

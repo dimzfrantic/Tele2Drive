@@ -217,4 +217,12 @@ class Mounter {
   }
 }
 
-module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo };
+const DEFAULT_DRIVE_NAME = 'Tele2Drive';
+
+/** Volume label shown in File Explorer: no path characters, at most 32 characters. */
+function cleanDriveName(name) {
+  const n = String(name || '').replace(/[\u0000-\u001f\\/:*?"<>|]/g, '').trim().slice(0, 32).trim();
+  return n || DEFAULT_DRIVE_NAME;
+}
+
+module.exports = { cleanDriveName, Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo };
