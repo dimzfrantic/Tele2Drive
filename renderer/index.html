@@ -174,6 +174,8 @@
     <div class="cartao">
       <label class="chave"><input type="checkbox" id="optAutoMount"> Mount the drive automatically on startup</label>
       <label class="chave"><input type="checkbox" id="optAutoStart"> Start with Windows (minimized to the tray)</label>
+      <label>Drive name (shown in File Explorer)<input id="optDriveName" type="text" maxlength="32" placeholder="Tele2Drive"></label>
+      <p class="dica">Saving a new name remounts the drive. It does not rename the Telegram channel. Needs WinFsp.</p>
       <h2>How copies go to Telegram</h2>
       <label class="chave opcao"><input type="radio" name="modoEnvio" value="direto"><span><b>Direct upload (recommended)</b><br><small>The file goes straight to Telegram while you copy. Nothing is stored on drive C:. The Windows copy window moves at the real upload pace, so it can take longer.</small></span></label>
       <label class="chave opcao"><input type="radio" name="modoEnvio" value="cache"><span><b>With disk cache</b><br><small>The copy finishes fast and the upload continues in the background. It also lets you edit files right on the drive (Word, Excel). It uses space in the cache folder.</small></span></label>
