@@ -193,6 +193,13 @@ npm run test:ui              # runs Electron UI verification checks
 npm start                    # run in development mode
 npm run dist:linux:public    # build AppImage, deb, and tar.gz into dist-public/
 npm run dist:linux:personal  # build personal packages (with embedded app key) into dist/
+./install-linux.sh           # install the unpacked build to ~/.local/share/Tele2Drive + app menu
+```
+
+To uninstall the user-level Linux install:
+
+```bash
+./install-linux.sh --uninstall
 ```
 
 Linux details:

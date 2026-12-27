@@ -16,7 +16,8 @@
     "dist:personal": "node build/limpar-dist.js && electron-builder --win nsis portable && node build/limpar-dist.js && node build/limpar.js",
     "dist:public": "node build/limpar-dist.js && electron-builder --win nsis portable --config build/public.config.js && node build/limpar-dist.js && node build/limpar.js",
     "dist:linux:personal": "node build/limpar-dist.js && electron-builder --linux AppImage deb tar.gz && node build/limpar-dist.js && node build/limpar.js",
-    "dist:linux:public": "node build/limpar-dist.js && electron-builder --linux AppImage deb tar.gz --config build/public.config.js && node build/limpar-dist.js && node build/limpar.js"
+    "dist:linux:public": "node build/limpar-dist.js && electron-builder --linux AppImage deb tar.gz --config build/public.config.js && node build/limpar-dist.js && node build/limpar.js",
+    "install:linux": "bash install-linux.sh"
   },
   "build": {
     "appId": "com.dimzfrantic.tele2drive",
