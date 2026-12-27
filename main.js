@@ -1,13 +1,21 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, dialog, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const crypto = require('crypto');
 const { Engine } = require('./src/engine');
 const { validarChave } = require('./src/telegram');
 const { spawn } = require('child_process');
-const { winfspInstalled } = require('./src/mount');
+const { winfspInstalled, findRclone } = require('./src/mount');
+const autostart = require('./src/autostart');
 const atualizacao = require('./src/atualizacao');
+
+const IS_WIN = process.platform === 'win32';
+const IS_LINUX = process.platform === 'linux';
+
+// Work around black-window rendering bugs with Vulkan on Linux (especially Wayland).
+if (IS_LINUX) app.commandLine.appendSwitch('disable-features', 'Vulkan');
 
 // The public build ships without an app key, so it keeps its own data folder: it can sit next
 // to the personal build without sharing settings, login or index. This must run BEFORE the
@@ -21,9 +29,13 @@ if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
 const dataDir = portableDir ? path.join(portableDir, 'Tele2Drive-dados') : path.join(app.getPath('userData'), 'dados');
 fs.mkdirSync(dataDir, { recursive: true });
+if (!IS_WIN) { try { fs.chmodSync(dataDir, 0o700); } catch {} }
 const configFile = path.join(dataDir, 'config.json');
-const rclonePath = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'rclone.exe') : path.join(__dirname, 'vendor', 'rclone.exe');
-const iconPath = path.join(__dirname, 'assets', 'icon.ico');
+const rcloneBundled = app.isPackaged
+  ? path.join(process.resourcesPath, 'vendor', IS_WIN ? 'rclone.exe' : 'rclone')
+  : path.join(__dirname, 'vendor', IS_WIN ? 'rclone.exe' : 'rclone');
+const rclonePath = findRclone(rcloneBundled);
+const iconPath = path.join(__dirname, 'assets', IS_WIN ? 'icon.ico' : 'icon.png');
 const winfspMsi = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'winfsp.msi') : path.join(__dirname, 'vendor', 'winfsp.msi');
 
 // ---------- Config com segredos cifrados (safeStorage / DPAPI do Windows) ----------
@@ -41,14 +53,15 @@ function registrar(line) {
     const st = fs.statSync(arqRegistro);
     if (st.size > 1024 * 1024) fs.renameSync(arqRegistro, arqRegistro + '.1');
   } catch {}
-  try { fs.appendFileSync(arqRegistro, line + '\r\n'); } catch {}
+  try { fs.appendFileSync(arqRegistro, line + os.EOL); } catch {}
 }
 
 function chaveLocal() {
   const p = path.join(dataDir, 'chave-local.bin');
   try { const k = fs.readFileSync(p); if (k.length === 32) return k; } catch {}
   const k = crypto.randomBytes(32);
-  fs.writeFileSync(p, k);
+  fs.writeFileSync(p, k, { mode: 0o600 });
+  if (!IS_WIN) { try { fs.chmodSync(p, 0o600); } catch {} }
   return k;
 }
 function cifrarSegredo(v) {
@@ -97,9 +110,14 @@ function saveConfig(cfg) {
   }
   const txt = JSON.stringify(out, null, 2);
   const tmp = configFile + '.tmp';
-  fs.writeFileSync(tmp, txt);
+  fs.writeFileSync(tmp, txt, { mode: 0o600 });
+  if (!IS_WIN) { try { fs.chmodSync(tmp, 0o600); } catch {} }
   fs.renameSync(tmp, configFile);
-  try { fs.writeFileSync(configFile + '.bak', txt); } catch {}
+  if (!IS_WIN) { try { fs.chmodSync(configFile, 0o600); } catch {} }
+  try {
+    fs.writeFileSync(configFile + '.bak', txt, { mode: 0o600 });
+    if (!IS_WIN) { try { fs.chmodSync(configFile + '.bak', 0o600); } catch {} }
+  } catch {}
 }
 
 let win = null;
@@ -140,19 +158,34 @@ function createWindow() {
     e.preventDefault();
     win.hide();
     if (!config.trayHintShown && tray) {
-      tray.displayBalloon({ title: 'Tele2Drive', content: 'Still running here in the tray. The drive stays mounted.', iconType: 'info' });
+      if (IS_WIN) {
+        tray.displayBalloon({ title: 'Tele2Drive', content: 'Still running here in the tray. The drive stays mounted.', iconType: 'info' });
+      } else if (Notification.isSupported()) {
+        new Notification({ title: 'Tele2Drive', body: 'Still running in the tray. The drive stays mounted.', icon: iconPath }).show();
+      }
       config.trayHintShown = true; saveConfig(config);
     }
   });
 }
 
+function openMountedDrive() {
+  if (!engine || !engine.mounter.isMounted()) return;
+  const target = IS_WIN ? `${engine.mounter.letter}:\\` : engine.mounter.mountPoint;
+  if (target) shell.openPath(target);
+}
+
+function mountedLabel(m) {
+  if (!m) return '';
+  return IS_WIN ? `drive ${m.letter}:` : m.mountPoint;
+}
+
 function updateTray(state) {
   if (!tray) return;
   const m = state && state.mounted;
-  tray.setToolTip(m ? `Tele2Drive — drive ${m.letter}: mounted` : 'Tele2Drive');
+  tray.setToolTip(m ? `Tele2Drive — ${mountedLabel(m)} mounted` : 'Tele2Drive');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Tele2Drive', click: () => { win.show(); win.focus(); } },
-    m ? { label: `Open drive ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
+    m ? { label: `Open ${mountedLabel(m)}`, click: () => openMountedDrive() } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
     m ? { label: 'Unmount', click: () => engine.unmount() } : { type: 'separator' },
     { type: 'separator' },
     { label: 'Quit', click: () => quitApp() },
@@ -180,14 +213,14 @@ function instalarWinfsp() {
   return instalandoWinfsp;
 }
 
-async function doMount(letter) {
-  if (engine.mounter.letter) return engine.state();
-  // primeira montagem sem WinFsp: instala sozinho (uma vez; depois só pelo botão)
-  if (!winfspInstalled() && !config.winfspPerguntado) {
+async function doMount(target) {
+  if (engine.mounter.isMounted()) return engine.state();
+  // On Windows, install bundled WinFsp automatically on first mount (once; afterwards only via button).
+  if (IS_WIN && !winfspInstalled() && !config.winfspPerguntado) {
     config.winfspPerguntado = true; saveConfig(config);
     await instalarWinfsp();
   }
-  try { return await engine.mount(letter); }
+  try { return await engine.mount(target); }
   catch (e) { engine.log('Error mounting:', e.message); throw e; }
 }
 
@@ -203,7 +236,7 @@ async function quitApp() {
 }
 
 app.whenReady().then(async () => {
-  app.setAppUserModelId('com.dimzfrantic.tele2drive');
+  if (IS_WIN) app.setAppUserModelId('com.dimzfrantic.tele2drive');
   config = loadConfig();
   engine = new Engine({
     dataDir, rclonePath, config,
@@ -261,13 +294,14 @@ ipcMain.handle('cancelarTransferencia', wrap((id) => engine.cancelarTransferenci
 ipcMain.handle('montar', wrap((letter) => doMount(letter)));
 ipcMain.handle('desmontar', wrap(() => engine.unmount()));
 ipcMain.handle('instalarWinfsp', wrap(async () => {
+  if (!IS_WIN) throw new Error('WinFsp is only used on Windows.');
   const ok = await instalarWinfsp();
   if (!ok) throw new Error('WinFsp was not installed. Try again and click "Yes" when Windows asks for permission.');
   // estava no modo limitado: remonta no modo completo
   if (engine.mounter.letter && engine.mounter.mode !== 'rclone') { const L = engine.mounter.letter; await engine.unmount(); await doMount(L); }
   return true;
 }));
-ipcMain.handle('abrirUnidade', wrap(() => { if (engine.mounter.letter) shell.openPath(`${engine.mounter.letter}:\\`); }));
+ipcMain.handle('abrirUnidade', wrap(() => openMountedDrive()));
 ipcMain.handle('letras', wrap(() => engine.refreshLetters()));
 ipcMain.handle('backup', wrap(() => engine.backupNow()));
 ipcMain.handle('conversas', wrap(() => engine.listarConversas()));
@@ -282,9 +316,17 @@ ipcMain.handle('validarChaveApi', wrap((id, hash) => validarChave(id, hash)));
 ipcMain.handle('salvarChaveApi', wrap((id, hash) => engine.setApiKey(id, hash)));
 ipcMain.handle('limparChaveApi', wrap(() => engine.clearApiKey()));
 const LOGIN_ITEM = { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--oculto'] };
+const LINUX_EXEC = process.env.APPIMAGE || process.execPath;
+function isInsidePath(child, parent) {
+  if (!child || !parent) return false;
+  const rel = path.relative(path.resolve(parent), path.resolve(child));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
 ipcMain.handle('opcoes', wrap(() => ({
   autoMount: config.autoMount !== false,
-  autoStart: app.getLoginItemSettings(LOGIN_ITEM).openAtLogin,
+  autoStart: IS_LINUX
+    ? autostart.isAutostartEnabled({ variant: VARIANTE })
+    : app.getLoginItemSettings(LOGIN_ITEM).openAtLogin,
   cacheSizeGB: config.cacheSizeGB || 10,
   miniaturas: config.miniaturas !== false,
   modoEnvio: config.modoEnvio === 'cache' ? 'cache' : 'direto',
@@ -292,20 +334,32 @@ ipcMain.handle('opcoes', wrap(() => ({
   pastaCache: engine._pastaCache(),
   pastaCachePadrao: !config.pastaCache,
   portable: !!portableDir,
+  platform: process.platform,
 })));
 ipcMain.handle('salvarOpcoes', wrap(async (o) => {
   if ('autoMount' in o) config.autoMount = !!o.autoMount;
   if ('cacheSizeGB' in o) engine.setCacheSize(o.cacheSizeGB);
   if ('miniaturas' in o) engine.setMiniaturas(o.miniaturas);
-  if ('autoStart' in o) app.setLoginItemSettings({ openAtLogin: !!o.autoStart, ...LOGIN_ITEM });
+  if ('autoStart' in o) {
+    if (IS_LINUX) {
+      autostart.setAutostart(!!o.autoStart, {
+        variant: VARIANTE,
+        execPath: LINUX_EXEC,
+        args: app.isPackaged ? ['--oculto'] : [__dirname, '--oculto'],
+        icon: iconPath,
+      });
+    } else {
+      app.setLoginItemSettings({ openAtLogin: !!o.autoStart, ...LOGIN_ITEM });
+    }
+  }
   saveConfig(config);
   const remontar = engine.setOpcoesCache({ modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache });
   if (remontar) {
     const ocupado = engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando');
     if (ocupado) return { remontar: 'depois' };
-    const L = engine.mounter.letter;
+    const target = IS_WIN ? engine.mounter.letter : engine.mounter.mountPoint;
     await engine.unmount();
-    await doMount(L);
+    await doMount(target);
     return { remontar: 'feito' };
   }
   return true;
@@ -314,8 +368,23 @@ ipcMain.handle('escolherPastaCache', wrap(async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Tele2Drive cache folder', properties: ['openDirectory', 'createDirectory'], defaultPath: engine._pastaCache() });
   if (r.canceled || !r.filePaths[0]) return null;
   const p = r.filePaths[0];
-  if (engine.mounter.letter && p.toUpperCase().startsWith(engine.mounter.letter + ':')) throw new Error('The cache cannot live inside the Tele2Drive drive itself.');
+  const insideMount = IS_WIN
+    ? engine.mounter.letter && p.toUpperCase().startsWith(engine.mounter.letter + ':')
+    : engine.mounter.mountPoint && isInsidePath(p, engine.mounter.mountPoint);
+  if (insideMount) throw new Error('The cache cannot live inside the Tele2Drive drive itself.');
   return path.join(p, 'Tele2Drive-cache');
+}));
+ipcMain.handle('escolherPastaMontagem', wrap(async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Tele2Drive mount folder', properties: ['openDirectory', 'createDirectory'], defaultPath: engine._mountPoint() });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const p = path.resolve(r.filePaths[0]);
+  if (engine._pastaCache() && isInsidePath(p, engine._pastaCache())) {
+    throw new Error('The mount folder cannot live inside the cache folder.');
+  }
+  engine.config.mountPoint = p;
+  saveConfig(engine.config);
+  engine._emit();
+  return p;
 }));
 ipcMain.handle('cifraLigar', wrap((senha) => engine.ligarCifra(senha)));
 ipcMain.handle('cifraDesligar', wrap(() => engine.desligarCifra()));

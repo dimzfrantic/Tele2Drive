@@ -1,12 +1,16 @@
 'use strict';
-// Monta o servidor WebDAV local como letra de unidade.
-// Modo principal: rclone + WinFsp (rápido, com cache, sem limite de tamanho).
-// Modo reserva: cliente WebDAV nativo do Windows (net use) — limite de 50 MB por arquivo.
+// Mounts the local WebDAV server into the OS filesystem.
+// Windows: rclone + WinFsp (full mode), or native WebDAV (net use, 50 MB limit).
+// Linux:   rclone + FUSE (fusermount3 / fusermount) on a local folder (default ~/Tele2Drive).
 const { spawn, execFile } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
+const os = require('os');
 const path = require('path');
+
+const IS_WIN = process.platform === 'win32';
+const IS_LINUX = process.platform === 'linux';
 
 /** Free loopback port for the rclone remote control (cache mode only). */
 function portaLivre() {
@@ -17,7 +21,55 @@ function portaLivre() {
   });
 }
 
+function findInPath(names) {
+  const dirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const name of names) {
+    for (const d of dirs) {
+      const p = path.join(d, name);
+      try {
+        const st = fs.statSync(p);
+        if (st.isFile()) {
+          if (!IS_WIN) fs.accessSync(p, fs.constants.X_OK);
+          return p;
+        }
+      } catch {}
+    }
+  }
+  return null;
+}
+
+function findRclone(preferred) {
+  if (preferred) {
+    try {
+      const st = fs.statSync(preferred);
+      if (st.isFile()) {
+        if (!IS_WIN) fs.accessSync(preferred, fs.constants.X_OK);
+        return preferred;
+      }
+    } catch {}
+  }
+  if (!IS_WIN) {
+    const found = findInPath(['rclone']);
+    if (found) return found;
+  }
+  return preferred || '';
+}
+
+function findFusermount() {
+  if (!IS_LINUX) return null;
+  const fromPath = findInPath(['fusermount3', 'fusermount']);
+  if (fromPath) return fromPath;
+  for (const p of ['/usr/bin/fusermount3', '/usr/bin/fusermount', '/bin/fusermount3', '/bin/fusermount']) {
+    try {
+      fs.accessSync(p, fs.constants.X_OK);
+      return p;
+    } catch {}
+  }
+  return null;
+}
+
 function winfspInstalled() {
+  if (!IS_WIN) return false;
   const candidates = [
     'C:\\Program Files (x86)\\WinFsp\\bin\\winfsp-x64.dll',
     'C:\\Program Files\\WinFsp\\bin\\winfsp-x64.dll',
@@ -25,16 +77,61 @@ function winfspInstalled() {
   return candidates.some((p) => fs.existsSync(p));
 }
 
+function fuseInstalled() {
+  return IS_LINUX && !!findFusermount();
+}
+
+function mountBackendInstalled() {
+  return IS_WIN ? winfspInstalled() : fuseInstalled();
+}
+
+function defaultMountPoint() {
+  return path.join(os.homedir(), 'Tele2Drive');
+}
+
+function unescapeMountField(s) {
+  return String(s).replace(/\\([0-7]{3})/g, (_m, oct) => String.fromCharCode(parseInt(oct, 8)));
+}
+
+function normalizePosixPath(p) {
+  const resolved = path.resolve(String(p));
+  return resolved.length > 1 ? resolved.replace(/\/+$/, '') : resolved;
+}
+
+/**
+ * Checks /proc/mounts without touching the FUSE mountpoint itself (no risk of blocking/deadlock
+ * and no false positives from an unmounted empty directory).
+ */
+async function isMountPointMounted(mountPoint, procMountsPath = '/proc/mounts') {
+  if (!mountPoint) return false;
+  const target = normalizePosixPath(mountPoint);
+  try {
+    const txt = await fs.promises.readFile(procMountsPath, 'utf8');
+    for (const line of txt.split('\n')) {
+      if (!line) continue;
+      const parts = line.split(' ');
+      if (parts.length < 2) continue;
+      const mp = normalizePosixPath(unescapeMountField(parts[1]));
+      if (mp === target) return true;
+    }
+  } catch {}
+  return false;
+}
+
 // IMPORTANTE: nunca usar fs.*Sync em letras de unidade — este mesmo processo serve
 // os arquivos da unidade montada e uma chamada síncrona trava tudo (deadlock).
-const driveExists = (L) => new Promise((resolve) => {
-  let done = false;
-  const finish = (v) => { if (!done) { done = true; clearTimeout(t); resolve(v); } };
-  const t = setTimeout(() => finish(true), 3000); // sem resposta = considera ocupada
-  fs.promises.access(`${L}:\\`).then(() => finish(true), (e) => finish(e.code !== 'ENOENT'));
-});
+const driveExists = (L) => {
+  if (!IS_WIN) return isMountPointMounted(L);
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; clearTimeout(t); resolve(v); } };
+    const t = setTimeout(() => finish(true), 3000); // sem resposta = considera ocupada
+    fs.promises.access(`${L}:\\`).then(() => finish(true), (e) => finish(e.code !== 'ENOENT'));
+  });
+};
 
 async function freeLetters(skip) {
+  if (!IS_WIN) return [];
   const letters = [];
   for (let c = 68; c <= 90; c++) letters.push(String.fromCharCode(c));
   const used = await Promise.all(letters.map((L) => (L === skip ? true : driveExists(L))));
@@ -84,39 +181,85 @@ class Mounter {
     this.proc = null;
     this.mode = null;
     this.letter = null;
+    this.mountPoint = null;
+    this.confPath = null;
     this.rc = null; // { url, auth } remote control of the rclone mount (cache mode only)
   }
 
-  _emptyConf() { const p = path.join(this.cacheDir, 'rclone-vazio.conf'); if (!fs.existsSync(p)) fs.writeFileSync(p, ''); return p; }
+  _resolvedRclone() { return findRclone(this.rclonePath); }
 
-  hasRclone() { return fs.existsSync(this.rclonePath); }
+  hasRclone() { return !!this._resolvedRclone() && fs.existsSync(this._resolvedRclone()); }
 
-  async mount({ letter, port, token, label, cacheSizeGB, comCache }) {
+  isMounted() { return IS_WIN ? !!this.letter : !!this.mountPoint; }
+
+  _writeMountConf({ port, token }) {
+    fs.mkdirSync(this.cacheDir, { recursive: true });
+    if (!IS_WIN) { try { fs.chmodSync(this.cacheDir, 0o700); } catch {} }
+    const p = path.join(this.cacheDir, 'rclone-mount.conf');
+    // Keep the WebDAV bearer token in a 0600 config file instead of argv so it is not exposed
+    // in /proc/<pid>/cmdline or process listings.
+    const body = [
+      '[tele2drive]',
+      'type = webdav',
+      `url = http://127.0.0.1:${port}/`,
+      'vendor = other',
+      `bearer_token = ${token}`,
+      '',
+    ].join('\n');
+    fs.writeFileSync(p, body, { mode: 0o600 });
+    if (!IS_WIN) { try { fs.chmodSync(p, 0o600); } catch {} }
+    this.confPath = p;
+    return p;
+  }
+
+  _removeMountConf() {
+    if (!this.confPath) return;
+    const p = this.confPath;
+    this.confPath = null;
+    try { fs.rmSync(p, { force: true }); } catch {}
+  }
+
+  async mount({ letter, mountPoint, port, token, label, cacheSizeGB, comCache }) {
+    if (IS_LINUX) {
+      const target = normalizePosixPath(mountPoint || defaultMountPoint());
+      if (await isMountPointMounted(target)) throw new Error(`Folder ${target} is already mounted. Pick another one or unmount it first.`);
+      await fs.promises.mkdir(target, { recursive: true });
+      const st = await fs.promises.stat(target);
+      if (!st.isDirectory()) throw new Error(`Mount target ${target} is not a folder.`);
+      const entries = await fs.promises.readdir(target);
+      if (entries.length) throw new Error(`Mount folder ${target} is not empty. Choose an empty folder.`);
+      if (!this.hasRclone()) throw new Error('rclone was not found. Install rclone (or bundle vendor/rclone) to mount on Linux.');
+      if (!fuseInstalled()) throw new Error('FUSE (fusermount3/fusermount) was not found. Install the fuse3 package to mount on Linux.');
+      return this._mountRclone({ target, port, token, label, cacheSizeGB, comCache });
+    }
+    if (!IS_WIN) {
+      throw new Error(`Mounting is not supported on ${process.platform} yet.`);
+    }
     letter = String(letter || 'T').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'T';
     if (await driveExists(letter)) throw new Error(`Drive ${letter}: is already in use. Pick another one.`);
-    if (this.hasRclone() && winfspInstalled()) return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache });
+    if (this.hasRclone() && winfspInstalled()) return this._mountRclone({ letter, target: `${letter}:`, port, token, label, cacheSizeGB, comCache });
     if (!winfspInstalled()) this.log('WinFsp not found — using the native Windows mode (50 MB limit per file).');
     return this._mountNetUse({ letter, port });
   }
 
-  async _mountRclone({ letter, port, token, label, cacheSizeGB, comCache }) {
+  async _mountRclone({ letter, target, port, token, label, cacheSizeGB, comCache }) {
+    const rcloneBin = this._resolvedRclone();
     fs.mkdirSync(this.cacheDir, { recursive: true });
-    // rclone buffers uploads in a temp folder. Without --temp-dir it uses the Windows temp
-    // folder on C:, which can hold gigabytes during large copies. Keep it next to the cache.
+    if (!IS_WIN) { try { fs.chmodSync(this.cacheDir, 0o700); } catch {} }
+    // rclone buffers uploads in a temp folder. Without --temp-dir it uses the OS temp
+    // folder, which can hold gigabytes during large copies. Keep it next to the cache.
     const tmpRclone = path.join(this.cacheDir, 'tmp');
     fs.mkdirSync(tmpRclone, { recursive: true });
+    const confPath = this._writeMountConf({ port, token });
     const args = [
-      'mount', ':webdav:', `${letter}:`,
-      `--webdav-url=http://127.0.0.1:${port}/`,
-      `--webdav-bearer-token=${token}`,
-      '--webdav-vendor=other',
+      'mount', 'tele2drive:', target,
       `--temp-dir=${tmpRclone}`,
-      // Padrão: envio direto (cache desligado). A cópia do Windows vai direto para o Telegram, sem gravar
-      // nada no disco local. "Com cache" (opção) guarda cópias no disco e permite editar arquivos na unidade.
+      // Default: direct upload (cache off). Copies go straight to Telegram without storing
+      // anything on the local disk. "With cache" keeps local copies and allows editing in place.
       ...(comCache ? ['--vfs-cache-mode=full', `--vfs-cache-max-size=${cacheSizeGB || 10}G`, '--vfs-cache-max-age=168h', '--vfs-write-back=3s'] : ['--vfs-cache-mode=off']),
       '--vfs-read-chunk-size=16M',
       '--vfs-read-chunk-size-limit=256M',
-      '--buffer-size=1M', // ícones/miniaturas leem pouco: não puxar 16 MB adiantados de cada arquivo
+      '--buffer-size=1M', // thumbnails/icons read small ranges: do not prefetch 16 MB per file
       '--dir-cache-time=10s',
       '--poll-interval=0',
       '--timeout=2h',
@@ -125,44 +268,70 @@ class Mounter {
       '--transfers=2',
       `--cache-dir=${this.cacheDir}`,
       `--volname=${label || 'Tele2Drive'}`,
-      '-o', 'FileSystemName=Tele2Drive',
+      ...(IS_WIN ? ['-o', 'FileSystemName=Tele2Drive'] : []),
       '--log-level=NOTICE',
       '--no-checksum',
-      `--config=${this._emptyConf()}`,
+      `--config=${confPath}`,
     ];
     // Remote control on loopback, cache mode only: lets the app list the pending upload queue
     // (vfs/queue) and cancel an item by removing it from the mount. Random password per mount.
     let rc = null;
+    const extraEnv = {};
     if (comCache) {
       const rcPort = await portaLivre();
       const rcUser = 'tele2drive';
       const rcPass = crypto.randomBytes(16).toString('hex');
-      args.push('--rc', `--rc-addr=127.0.0.1:${rcPort}`, `--rc-user=${rcUser}`, `--rc-pass=${rcPass}`);
+      args.push('--rc', `--rc-addr=127.0.0.1:${rcPort}`, `--rc-user=${rcUser}`);
+      extraEnv.RCLONE_RC_PASS = rcPass;
       rc = { url: `http://127.0.0.1:${rcPort}`, auth: 'Basic ' + Buffer.from(`${rcUser}:${rcPass}`).toString('base64') };
     }
-    this.log('Mounting with rclone at', `${letter}:`, comCache ? '(with disk cache)' : '(direct upload, no disk cache)');
-    const proc = spawn(this.rclonePath, args, {
+    this.log('Mounting with rclone at', target, comCache ? '(with disk cache)' : '(direct upload, no disk cache)');
+    const proc = spawn(rcloneBin, args, {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
       // Belt and braces: some rclone code paths use os.TempDir() instead of --temp-dir.
-      env: { ...process.env, TMPDIR: tmpRclone, TEMP: tmpRclone, TMP: tmpRclone },
+      env: { ...process.env, TMPDIR: tmpRclone, TEMP: tmpRclone, TMP: tmpRclone, ...extraEnv },
     });
     this.proc = proc;
     this.rc = rc;
     let lastErr = '';
-    // avisos normais do modo direto (o Windows tenta reservar o tamanho do arquivo antes de copiar)
+    // Harmless notices in direct mode (OS tries to pre-allocate file size before copying)
     const RUIDO = /can't change size without --vfs-cache-mode|is recommended for this remote|symlinks not supported|have no hashes in common/i;
     const onData = (d) => { for (const s of d.toString().split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) { if (RUIDO.test(s)) continue; lastErr = s; this.log('[rclone]', s); } };
     proc.stdout.on('data', onData);
     proc.stderr.on('data', onData);
     let exited = false;
-    proc.on('exit', (code) => { exited = true; this.log('rclone exited with code', code); if (this.proc === proc) { this.proc = null; this.mode = null; this.letter = null; this.rc = null; if (this.onUnexpectedExit) this.onUnexpectedExit(code); } });
+    let spawnErr = null;
+    proc.on('error', (err) => { spawnErr = err; exited = true; lastErr = err.message; });
+    proc.on('exit', (code) => {
+      exited = true;
+      this.log('rclone exited with code', code);
+      if (this.proc === proc) {
+        this.proc = null;
+        this.mode = null;
+        this.letter = null;
+        this.mountPoint = null;
+        this.rc = null;
+        this._removeMountConf();
+        if (this.onUnexpectedExit) this.onUnexpectedExit(code);
+      }
+    });
+    const checkMounted = () => (IS_WIN ? driveExists(letter) : isMountPointMounted(target));
     for (let i = 0; i < 60; i++) {
-      if (exited) throw new Error('rclone could not mount: ' + lastErr);
-      if (await driveExists(letter)) { this.mode = 'rclone'; this.letter = letter; return { mode: 'rclone', letter }; }
+      if (spawnErr || exited) {
+        this._removeMountConf();
+        if (this.proc === proc) { this.proc = null; this.rc = null; }
+        throw new Error('rclone could not mount: ' + lastErr);
+      }
+      if (await checkMounted()) {
+        this.mode = 'rclone';
+        this.letter = IS_WIN ? letter : null;
+        this.mountPoint = IS_WIN ? `${letter}:\\` : target;
+        return IS_WIN ? { mode: 'rclone', letter, mountPoint: this.mountPoint } : { mode: 'rclone', letter: null, mountPoint: target };
+      }
       await sleep(500);
     }
-    this.unmount();
+    await this.unmount();
     throw new Error('Timed out waiting for the drive to appear. ' + lastErr);
   }
 
@@ -189,9 +358,17 @@ class Mounter {
 
   /** Cancels a pending cache upload by removing the file from the mount (rclone drops the cache entry). */
   async cancelarPendente(name) {
-    if (!this.letter) return false;
-    const win = `${this.letter}:\\` + String(name).split('/').join('\\');
-    try { await fs.promises.unlink(win); return true; }
+    const parts = String(name || '').split('/').filter((seg) => seg && seg !== '.');
+    if (parts.some((seg) => seg === '..')) throw new Error('Invalid upload path.');
+    if (IS_WIN) {
+      if (!this.letter) return false;
+      const win = `${this.letter}:\\` + parts.join('\\');
+      try { await fs.promises.unlink(win); return true; }
+      catch (e) { if (e.code === 'ENOENT') return true; throw e; }
+    }
+    if (!this.mountPoint) return false;
+    const full = path.join(this.mountPoint, ...parts);
+    try { await fs.promises.unlink(full); return true; }
     catch (e) { if (e.code === 'ENOENT') return true; throw e; }
   }
 
@@ -199,22 +376,56 @@ class Mounter {
     await this._run('sc', ['start', 'WebClient']);
     const r = await this._run('net', ['use', `${letter}:`, `http://127.0.0.1:${port}/`, '/persistent:no']);
     if (!r.ok) throw new Error('Native mode failed (net use): ' + r.out.trim() + '\nInstall WinFsp (winfsp.dev) for full mode.');
-    this.mode = 'netuse'; this.letter = letter;
-    return { mode: 'netuse', letter };
+    this.mode = 'netuse'; this.letter = letter; this.mountPoint = `${letter}:\\`;
+    return { mode: 'netuse', letter, mountPoint: this.mountPoint };
   }
 
   async unmount() {
     const letter = this.letter;
-    if (this.mode === 'netuse' && letter) await this._run('net', ['use', `${letter}:`, '/delete', '/y']);
+    const mountPoint = this.mountPoint;
+    if (IS_WIN && this.mode === 'netuse' && letter) await this._run('net', ['use', `${letter}:`, '/delete', '/y']);
     if (this.proc) {
       const p = this.proc;
       this.proc = null;
-      try { p.kill(); } catch {}
-      // garante que o processo saiu (o WinFsp desmonta junto)
-      await this._run('taskkill', ['/PID', String(p.pid), '/T', '/F']);
+      if (IS_WIN) {
+        try { p.kill(); } catch {}
+        await this._run('taskkill', ['/PID', String(p.pid), '/T', '/F']);
+      } else {
+        const exited = new Promise((resolve) => {
+          if (p.exitCode !== null || p.signalCode !== null) return resolve();
+          p.once('exit', () => resolve());
+        });
+        try { p.kill('SIGTERM'); } catch {}
+        await Promise.race([exited, sleep(4000)]);
+        if (p.exitCode === null && p.signalCode === null) {
+          try { p.kill('SIGKILL'); } catch {}
+          await Promise.race([exited, sleep(1500)]);
+        }
+      }
     }
-    this.mode = null; this.letter = null; this.rc = null;
+    if (IS_LINUX && mountPoint && await isMountPointMounted(mountPoint)) {
+      const fusermount = findFusermount();
+      if (fusermount) {
+        const r = await this._run(fusermount, ['-u', mountPoint]);
+        if (!r.ok && await isMountPointMounted(mountPoint)) {
+          await this._run(fusermount, ['-uz', mountPoint]);
+        }
+      }
+    }
+    this._removeMountConf();
+    this.mode = null; this.letter = null; this.mountPoint = null; this.rc = null;
   }
 }
 
-module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo };
+module.exports = {
+  Mounter,
+  winfspInstalled,
+  fuseInstalled,
+  mountBackendInstalled,
+  findRclone,
+  defaultMountPoint,
+  isMountPointMounted,
+  freeLetters,
+  driveExists,
+  limparCacheAntigo,
+};

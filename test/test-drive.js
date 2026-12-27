@@ -10,7 +10,9 @@ const crypto = require('crypto');
 const assert = require('assert');
 const { IndexStore } = require('../src/index-store');
 const { DriveServer } = require('../src/webdav');
-const { Mounter, freeLetters } = require('../src/mount');
+const { Mounter, freeLetters, findRclone, fuseInstalled, winfspInstalled } = require('../src/mount');
+const IS_WIN = process.platform === 'win32';
+const IS_LINUX = process.platform === 'linux';
 
 class FakeStorage {
   constructor(dir) { this.dir = dir; this.n = 1; this.uploads = 0; this.deleted = []; fs.mkdirSync(dir, { recursive: true }); }
@@ -54,17 +56,36 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
   console.log('OK: HTTP (PROPFIND, MKCOL, PUT, Range, MOVE, token)');
 
   // 2) montagem real
-  const letter = (await freeLetters()).reverse()[0];
-  const mounter = new Mounter({ rclonePath: path.join(__dirname, '..', 'vendor', 'rclone.exe'), cacheDir: path.join(base, 'cache'), log: (...a) => console.log(...a) });
-  const m = await mounter.mount({ letter, port, token, label: 'TeleDiscoTeste', cacheSizeGB: 1 });
+  const rcloneBin = IS_WIN
+    ? path.join(__dirname, '..', 'vendor', 'rclone.exe')
+    : findRclone(path.join(__dirname, '..', 'vendor', 'rclone'));
+  const hasBackend = IS_WIN ? (fs.existsSync(rcloneBin) && winfspInstalled()) : (IS_LINUX && fs.existsSync(rcloneBin) && fuseInstalled());
+  if (!hasBackend) {
+    console.log('SKIP: real mount test (missing rclone or FUSE/WinFsp on', process.platform, ')');
+    await server.close();
+    console.log('\nHTTP TESTS PASSED');
+    process.exit(0);
+  }
+  const letter = IS_WIN ? (await freeLetters()).reverse()[0] : null;
+  const mountPoint = IS_WIN ? null : path.join(base, 'mount point'); // includes a space to test escaping!
+  const mounter = new Mounter({ rclonePath: rcloneBin, cacheDir: path.join(base, 'cache'), log: (...a) => console.log(...a) });
+  const m = await mounter.mount({ letter, mountPoint, port, token, label: 'TeleDiscoTeste', cacheSizeGB: 1 });
   console.log('montado', m);
   try {
-    const root = `${letter}:\\`;
+    // On Linux verify the bearer token is NOT exposed in /proc/<pid>/cmdline
+    if (IS_LINUX && mounter.proc && mounter.proc.pid) {
+      const cmdline = fs.readFileSync(`/proc/${mounter.proc.pid}/cmdline`, 'utf8');
+      assert.ok(!cmdline.includes(token), 'WebDAV bearer token must NOT appear in rclone argv');
+      const confMode = fs.statSync(mounter.confPath).mode & 0o777;
+      assert.strictEqual(confMode, 0o600, `rclone conf must be 0600, got ${confMode.toString(8)}`);
+      console.log('OK: bearer token hidden from /proc/<pid>/cmdline (0600 config file)');
+    }
+    const root = IS_WIN ? `${letter}:\\` : m.mountPoint;
     const ls = await fsp.readdir(root);
     assert.deepStrictEqual(ls, ['Pasta A']);
     const got = await fsp.readFile(path.join(root, 'Pasta A', 'renomeado.bin'));
     assert.strictEqual(sha(got), sha(data), 'leitura pela unidade difere');
-    console.log('OK: leitura pela unidade', letter);
+    console.log('OK: leitura pela unidade', IS_WIN ? letter : m.mountPoint);
 
     await fsp.mkdir(path.join(root, 'Nova Pasta', 'Sub'), { recursive: true });
     const big = crypto.randomBytes(12 * 1024 * 1024);
@@ -91,13 +112,17 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
     assert.ok(!index.get('/Nova Pasta'), 'apagar pasta falhou');
     console.log('OK: apagar pasta; mensagens apagadas:', storage.deleted.length);
     assert.ok(!fs.existsSync(path.join(base, 'temp')), 'envio direto não pode criar pasta temporária');
-    const cacheBytes = fs.existsSync(path.join(base, 'cache')) ? fs.readdirSync(path.join(base, 'cache'), { recursive: true }).map((f) => { try { const st = fs.statSync(path.join(base, 'cache', f)); return st.isFile() ? st.size : 0; } catch { return 0; } }).reduce((a, b) => a + b, 0) : 0;
+    // Ignore the ephemeral 0600 rclone-mount.conf config file when checking disk cache size.
+    const cacheBytes = fs.existsSync(path.join(base, 'cache')) ? fs.readdirSync(path.join(base, 'cache'), { recursive: true }).filter((f) => path.basename(f) !== 'rclone-mount.conf').map((f) => { try { const st = fs.statSync(path.join(base, 'cache', f)); return st.isFile() ? st.size : 0; } catch { return 0; } }).reduce((a, b) => a + b, 0) : 0;
     assert.strictEqual(cacheBytes, 0, 'modo direto não pode guardar cache no disco');
     console.log('OK: nada gravado no disco local (sem temp e sem cache)');
   } finally {
+    const oldConf = mounter.confPath;
     await mounter.unmount();
+    if (oldConf) assert.strictEqual(fs.existsSync(oldConf), false, 'rclone conf should be deleted on unmount');
     await server.close();
   }
+  fs.rmSync(base, { recursive: true, force: true });
   console.log('\nTODOS OS TESTES PASSARAM');
   process.exit(0);
 })().catch((e) => { console.error('FALHOU:', e); process.exit(1); });

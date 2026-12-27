@@ -176,7 +176,29 @@ Windows mode, limited to 50 MB per file.
 
 ## Build from source
 
-Requires **Node.js 20+** and Windows.
+Requires **Node.js 20+** on Windows or Linux.
+
+### Linux (experimental / beta)
+
+Requirements: **Node.js 20+**, **FUSE** (`fuse3` / `fusermount3`), and **rclone** (either installed via your package manager or bundled into `vendor/rclone`).
+
+```bash
+git clone https://github.com/dimzfrantic/Tele2Drive.git
+cd Tele2Drive
+npm install
+npm run fetch:rclone:linux   # optional: downloads & SHA-256 verifies vendor/rclone
+npm test                     # runs all suites including a real FUSE mount test
+npm start                    # run in development mode
+npm run dist:linux:public    # build AppImage, deb, and tar.gz into dist-public/
+```
+
+Notes on Linux:
+- The default mount folder is `~/Tele2Drive` (configurable via the **Folder** button).
+- The WebDAV bearer token is passed to `rclone` via a `0600` config file (and `RCLONE_RC_PASS` env var in cache mode), never on the command line.
+- Autostart uses an XDG `.desktop` entry in `~/.config/autostart/`.
+- Windows-only Explorer thumbnail preloading (`Miniaturas`) is automatically disabled on Linux.
+
+### Windows
 
 ```bash
 git clone https://github.com/dimzfrantic/tele2drive.git

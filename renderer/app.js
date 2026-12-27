@@ -81,28 +81,55 @@ function render(s) {
   }
 
   // drive panel
+  const isLinux = s.platform === 'linux';
   const m = s.mounted;
+  const mountPath = (m && m.mountPoint) || s.mountPoint || '';
   $('disco').classList.toggle('montado', !!m);
-  $('discoTitulo').textContent = m ? `Tele2Drive (${m.letter}:)` : 'Tele2Drive';
-  $('discoSub').textContent = m ? 'Mounted — open it in File Explorer like a normal drive' : (logado ? 'Ready to mount' : 'Disconnected');
+  $('discoTitulo').textContent = isLinux
+    ? (m ? `Tele2Drive (${mountPath})` : 'Tele2Drive')
+    : (m ? `Tele2Drive (${m.letter}:)` : 'Tele2Drive');
+  $('discoSub').textContent = m
+    ? (isLinux ? `Mounted at ${mountPath}` : 'Mounted — open it in File Explorer like a normal drive')
+    : (logado ? (isLinux ? `Ready to mount at ${mountPath}` : 'Ready to mount') : 'Disconnected');
   $('discoUso').textContent = `${fmt(s.stats.bytes)} used · unlimited space`;
+  $('lblLetra').classList.toggle('oculto', isLinux);
+  $('btPastaMontagem').classList.toggle('oculto', !isLinux || !!m);
+  $('btAbrir').textContent = isLinux ? 'Open folder' : 'Open in Explorer';
+  $('lblAutoStart').textContent = isLinux ? 'Start at login (minimized to the tray)' : 'Start with Windows (minimized to the tray)';
+  $('dicaModoDireto').textContent = isLinux
+    ? 'The file goes straight to Telegram while you copy. Nothing is stored on your local disk. Copying moves at the real upload pace, so it can take longer.'
+    : 'The file goes straight to Telegram while you copy. Nothing is stored on drive C:. The Windows copy window moves at the real upload pace, so it can take longer.';
+  $('secMiniaturas').classList.toggle('oculto', isLinux);
   $('btMontar').classList.toggle('oculto', !!m);
   $('btAbrir').classList.toggle('oculto', !m);
   $('btDesmontar').classList.toggle('oculto', !m);
   $('letra').disabled = !!m;
-  const sel = $('letra');
-  const letras = [...new Set([...(m ? [m.letter] : []), ...s.freeLetters])].sort();
-  const atual = m ? m.letter : (sel.value || s.letter);
-  if (sel.dataset.l !== letras.join()) {
-    sel.innerHTML = letras.map((L) => `<option value="${L}">${L}:</option>`).join('');
-    sel.dataset.l = letras.join();
+  if (!isLinux) {
+    const sel = $('letra');
+    const letras = [...new Set([...(m ? [m.letter] : []), ...s.freeLetters])].sort();
+    const atual = m ? m.letter : (sel.value || s.letter);
+    if (sel.dataset.l !== letras.join()) {
+      sel.innerHTML = letras.map((L) => `<option value="${L}">${L}:</option>`).join('');
+      sel.dataset.l = letras.join();
+    }
+    sel.value = letras.includes(atual) ? atual : (letras.includes(s.letter) ? s.letter : letras[letras.length - 1] || '');
   }
-  sel.value = letras.includes(atual) ? atual : (letras.includes(s.letter) ? s.letter : letras[letras.length - 1] || '');
   $('nArq').textContent = s.stats.files.toLocaleString('en-US');
   $('nPastas').textContent = s.stats.dirs.toLocaleString('en-US');
   $('nUso').textContent = fmt(s.stats.bytes);
   $('nModo').textContent = m ? (m.mode === 'rclone' ? 'Full' : 'Native') : '—';
-  $('avisoWinfsp').classList.toggle('oculto', s.winfsp);
+  if (isLinux) {
+    const missing = [];
+    if (!s.rclone) missing.push('rclone');
+    if (!s.fuse) missing.push('fuse3 (fusermount3)');
+    $('avisoWinfsp').classList.toggle('oculto', missing.length === 0);
+    $('btWinfsp').classList.add('oculto');
+    if (missing.length) $('txtAvisoWinfsp').textContent = `Missing required system tool(s): ${missing.join(', ')}. Install them with your package manager to mount the drive on Linux.`;
+  } else {
+    $('avisoWinfsp').classList.toggle('oculto', s.winfsp);
+    $('btWinfsp').classList.remove('oculto');
+    $('txtAvisoWinfsp').innerHTML = 'The <b>WinFsp</b> component is missing: without it the drive only accepts files up to 50 MB. It ships with Tele2Drive, just install it (Windows will ask for permission).';
+  }
   if (s.channel) $('nomeCanal').textContent = s.channel.title;
   const mi = s.miniaturas;
   $('infoMiniaturas').textContent = !mi || !mi.ligado ? 'Off.' : !s.mounted ? 'Starts when the drive is mounted.'
@@ -183,7 +210,13 @@ for (const [inp, bt] of [['tel', 'btCodigo'], ['cod', 'btEntrar'], ['senha', 'bt
 
 $('btMontar').onclick = async () => {
   toast('Mounting the drive...');
-  if (await chamar($('btMontar'), 'montar', $('letra').value)) toast('Drive mounted! Open File Explorer.');
+  const isLinux = estado && estado.platform === 'linux';
+  const target = isLinux ? (estado && estado.mountPoint) : $('letra').value;
+  if (await chamar($('btMontar'), 'montar', target)) toast(isLinux ? 'Drive mounted!' : 'Drive mounted! Open File Explorer.');
+};
+$('btPastaMontagem').onclick = async () => {
+  const p = await chamar($('btPastaMontagem'), 'escolherPastaMontagem');
+  if (p) toast(`Mount folder set to ${p}`);
 };
 $('btAbrir').onclick = () => api.abrirUnidade();
 $('btOutraConta').onclick = () => { qrPedido = false; api.pararReconexao(); };

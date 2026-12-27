@@ -24,6 +24,11 @@ module.exports = {
     ...base.portable,
     artifactName: 'Tele2Drive-Public-${version}-portable.${ext}',
   },
+  linux: {
+    ...base.linux,
+    executableName: 'tele2drive-public',
+    artifactName: 'Tele2Drive-Public-${version}-${arch}.${ext}',
+  },
   directories: {
     ...base.directories,
     output: 'dist-public',
