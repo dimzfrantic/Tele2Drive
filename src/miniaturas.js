@@ -79,7 +79,7 @@ class Miniaturas {
     this.ps = powershell || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     this.arqFeitos = path.join(dir, 'miniaturas.json');
     this.feitos = new Map();
-    try { for (const [k, t] of Object.entries(JSON.parse(fs.readFileSync(this.arqFeitos, 'utf8')))) if (Date.now() - t < VALIDADE) this.feitos.set(k, t); } catch {}
+    try { for (const [k, t] of Object.entries(JSON.parse(fs.readFileSync(this.arqFeitos, 'utf8')))) {if (Date.now() - t < VALIDADE) {this.feitos.set(k, t);}} } catch {}
     this.prioridade = [];
     this.ativo = false;
     this.proc = null;
@@ -88,7 +88,7 @@ class Miniaturas {
   }
 
   iniciar(atraso = 45000) {
-    if (this.ativo) return;
+    if (this.ativo) {return;}
     this.ativo = true;
     clearTimeout(this._t1);
     this._t1 = setTimeout(() => this._ciclo(), atraso);
@@ -111,9 +111,9 @@ class Miniaturas {
 
   /** Pasta aberta agora: os arquivos dela passam na frente. */
   priorizar(arquivos) {
-    if (!this.ativo) return;
+    if (!this.ativo) {return;}
     const novos = arquivos.filter((n) => n.type === 'file' && EXT.test(n.path) && !this.feitos.has(chave(n))).map((n) => n.path);
-    if (!novos.length) return;
+    if (!novos.length) {return;}
     const ja = new Set(novos);
     this.prioridade = novos.concat(this.prioridade.filter((p) => !ja.has(p))).slice(0, 500);
     if (!this.proc) { clearTimeout(this._t1); this._t1 = setTimeout(() => this._ciclo(), 3000); }
@@ -121,12 +121,12 @@ class Miniaturas {
 
   _candidatos() {
     const todos = [];
-    for (const n of this.index.nodes.values()) if (n.type === 'file' && n.size > 0 && EXT.test(n.path)) todos.push(n);
+    for (const n of this.index.nodes.values()) {if (n.type === 'file' && n.size > 0 && EXT.test(n.path)) {todos.push(n);}}
     const pend = todos.filter((n) => !this.feitos.has(chave(n)));
     this._info = { feitos: todos.length - pend.length, total: todos.length };
     const porPath = new Map(pend.map((n) => [n.path, n]));
     const lote = [];
-    for (const p of this.prioridade) { const n = porPath.get(p); if (n) { lote.push(n); porPath.delete(p); } if (lote.length >= LOTE) break; }
+    for (const p of this.prioridade) { const n = porPath.get(p); if (n) { lote.push(n); porPath.delete(p); } if (lote.length >= LOTE) {break;} }
     this.prioridade = this.prioridade.filter((p) => porPath.has(p));
     if (lote.length < LOTE) {
       const resto = [...porPath.values()].sort((a, b) => (b.mtime || 0) - (a.mtime || 0)); // mais recentes primeiro
@@ -136,12 +136,12 @@ class Miniaturas {
   }
 
   async _ciclo() {
-    if (!this.ativo || this.proc) return;
+    if (!this.ativo || this.proc) {return;}
     const L = this.letra();
-    if (!L) return;
+    if (!L) {return;}
     const lote = this._candidatos();
     this.onChange();
-    if (!lote.length) return;
+    if (!lote.length) {return;}
     const lista = path.join(this.dir, 'miniaturas-lista.txt');
     const script = path.join(this.dir, 'miniaturas.ps1');
     try {
@@ -151,7 +151,7 @@ class Miniaturas {
 
     const proc = spawn(this.ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Lista', lista], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
     this.proc = proc;
-    try { os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
+    try { os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* setPriority best-effort */ }
     let buf = '', ultimo = Date.now(), atual = -1;
     const marcar = (i) => { const n = lote[i]; if (n) { this.feitos.set(chave(n), Date.now()); this._info.feitos++; } };
     proc.stdout.on('data', (d) => {
@@ -167,7 +167,7 @@ class Miniaturas {
     });
     let acordar = null;
     const vigia = setInterval(() => {
-      if (Date.now() - ultimo <= SEM_RESPOSTA) return;
+      if (Date.now() - ultimo <= SEM_RESPOSTA) {return;}
       clearInterval(vigia);
       const i = Math.max(atual, 0);
       this.log('Thumbnails: file took too long, skipping:', (lote[i] && lote[i].path) || '?');
@@ -176,10 +176,10 @@ class Miniaturas {
       // um processo preso numa leitura da unidade pode demorar a sair: segue a vida depois de 30 s
       setTimeout(() => acordar && acordar(), 30000);
     }, 10000);
-    proc.on('error', () => {});
+    proc.on('error', () => { /* ignore spawn errors */ });
     await new Promise((r) => { acordar = r; proc.on('exit', r); });
     clearInterval(vigia);
-    if (this.proc === proc) this.proc = null;
+    if (this.proc === proc) {this.proc = null;}
     this.atual = null;
     this._salvar();
     this.onChange();
@@ -187,7 +187,7 @@ class Miniaturas {
   }
 
   _salvar() {
-    try { fs.writeFileSync(this.arqFeitos, JSON.stringify(Object.fromEntries(this.feitos))); } catch {}
+    try { fs.writeFileSync(this.arqFeitos, JSON.stringify(Object.fromEntries(this.feitos))); } catch { /* save best-effort */ }
   }
 
   info() { return { ativo: this.ativo, rodando: !!this.proc, feitos: this._info.feitos, total: this._info.total, atual: this.atual }; }

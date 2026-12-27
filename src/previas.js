@@ -23,14 +23,14 @@ class Previas {
     try {
       await fsp.mkdir(this.dir, { recursive: true });
       for (const nome of await fsp.readdir(this.dir)) {
-        if (!nome.endsWith('.bin')) { fsp.rm(path.join(this.dir, nome), { force: true }).catch(() => {}); continue; }
+        if (!nome.endsWith('.bin')) { fsp.rm(path.join(this.dir, nome), { force: true }).catch(() => { /* ignore */ }); continue; }
         try {
           const st = await fsp.stat(path.join(this.dir, nome));
           this.itens.set(nome, { tam: st.size, uso: st.mtimeMs });
           this.total += st.size;
-        } catch {}
+        } catch { /* stat failed */ }
       }
-    } catch {}
+    } catch { /* cache dir unreadable */ }
   }
 
   _nome(chave, offset) { return crypto.createHash('sha1').update(chave + '@' + offset).digest('hex') + '.bin'; }
@@ -39,7 +39,7 @@ class Previas {
     await this.pronto;
     const nome = this._nome(chave, offset);
     const it = this.itens.get(nome);
-    if (!it) return null;
+    if (!it) {return null;}
     try {
       const buf = await fsp.readFile(path.join(this.dir, nome));
       it.uso = Date.now();
@@ -50,21 +50,21 @@ class Previas {
   async gravar(chave, offset, buf) {
     await this.pronto;
     const nome = this._nome(chave, offset);
-    if (this.itens.has(nome)) return;
-    const tmp = path.join(this.dir, nome + '.tmp');
+    if (this.itens.has(nome)) {return;}
+    const tmp = path.join(this.dir, `${nome}.${crypto.randomBytes(4).toString('hex')}.tmp`);
     try {
       await fsp.writeFile(tmp, buf);
       await fsp.rename(tmp, path.join(this.dir, nome));
       this.itens.set(nome, { tam: buf.length, uso: Date.now() });
       this.total += buf.length;
-      if (this.total > this.limite) await this._enxugar();
+      if (this.total > this.limite) {await this._enxugar();}
     } catch { fsp.rm(tmp, { force: true }).catch(() => {}); }
   }
 
   async _enxugar() {
     const ordem = [...this.itens.entries()].sort((a, b) => a[1].uso - b[1].uso);
     for (const [nome, it] of ordem) {
-      if (this.total <= this.limite * 0.85) break;
+      if (this.total <= this.limite * 0.85) {break;}
       this.itens.delete(nome);
       this.total -= it.tam;
       await fsp.rm(path.join(this.dir, nome), { force: true }).catch(() => {});
@@ -73,7 +73,7 @@ class Previas {
 
   async limpar() {
     await this.pronto;
-    for (const nome of this.itens.keys()) await fsp.rm(path.join(this.dir, nome), { force: true }).catch(() => {});
+    for (const nome of this.itens.keys()) {await fsp.rm(path.join(this.dir, nome), { force: true }).catch(() => {});}
     this.itens.clear(); this.total = 0;
   }
 

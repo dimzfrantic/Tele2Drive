@@ -17,7 +17,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const e = new Engine({ dataDir: path.join(tmp, 'd1'), rclonePath: 'x', config: { ...salvo }, saveConfig: (c) => { gravado = { ...c }; } });
   assert.strictEqual(e.state().status, 'reconectando', 'abre já reconectando (não mostra QR)');
   let falhas = 2, entrou = false;
-  e._newClient = function () { this.tg = { connect: async () => { if (falhas-- > 0) throw new Error('sem internet'); }, sessaoValida: async () => true, disconnect: () => {} }; };
+  e._newClient = function () { this.tg = { connect: async () => { if (falhas-- > 0) {throw new Error('sem internet');} }, sessaoValida: async () => true, disconnect: () => {} }; };
   e._afterLogin = async function () { entrou = true; this.status = 'conectado'; };
   const qr = e.startQr(); // a tela tenta gerar QR enquanto reconecta: tem que ser ignorado
   assert.strictEqual(await qr, undefined);
@@ -51,11 +51,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let baixados = [];
   const falso = (tg) => { tg._getChunk = async (part, o) => { baixados.push(o); return Buffer.alloc(Math.min(MB, part.size - o), o / MB + 1); }; tg._aquecerMensagens = async () => {}; return tg; };
   const video = { path: '/v/filme.mp4', parts: [{ msgId: 5, size: 5 * MB + 10, chat: { type: 'channel', id: '9', hash: '1' } }] };
-  const ler = async (tg, pt, s, e) => { const out = []; for await (const b of tg.readRange(pt, s, e)) out.push(b); return Buffer.concat(out); };
+  const ler = async (tg, pt, s, e) => { const out = []; for await (const b of tg.readRange(pt, s, e)) {out.push(b);} return Buffer.concat(out); };
 
   const tg1 = falso(mk());
   tg1.preaquecer([video, { path: '/v/a.txt', parts: [{ msgId: 6, size: 100 }] }]);
-  for (let i = 0; i < 50 && (tg1._trabalhando || tg1._filaPrev.length); i++) await sleep(20);
+  for (let i = 0; i < 50 && (tg1._trabalhando || tg1._filaPrev.length); i++) {await sleep(20);}
   await sleep(100);
   assert.deepStrictEqual(baixados.sort((a, b) => a - b), [0, 5 * MB], 'abrir a pasta baixa começo e fim do vídeo (txt não)');
 
@@ -70,6 +70,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await ler(tg2, video.parts[0], 2 * MB, 2 * MB + 5);
   assert.deepStrictEqual(baixados, [2 * MB], 'o meio do arquivo é baixado normalmente');
   assert.ok(tg2.previas.info().arquivos >= 2);
+  // concurrent writes of the same chunk must not fight over one .tmp file
+  await Promise.all([tg2.previas.gravar('concorrente', 0, Buffer.alloc(64, 1)), tg2.previas.gravar('concorrente', 0, Buffer.alloc(64, 1))]);
+  assert.ok((await tg2.previas.ler('concorrente', 0)).equals(Buffer.alloc(64, 1)));
+  assert.strictEqual(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp')).length, 0, 'no temp files left behind');
   await tg2.previas.limpar();
   assert.strictEqual(tg2.previas.info().arquivos, 0);
   console.log('OK: cache de carregamento (prévias) em disco');

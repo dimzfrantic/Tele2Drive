@@ -8,9 +8,9 @@ function norm(p) {
   p = String(p || '/').replace(/\\/g, '/');
   const parts = [];
   for (const seg of p.split('/')) {
-    if (!seg || seg === '.') continue;
-    if (seg === '..') parts.pop();
-    else parts.push(seg);
+    if (!seg || seg === '.') {continue;}
+    if (seg === '..') {parts.pop();}
+    else {parts.push(seg);}
   }
   return '/' + parts.join('/');
 }
@@ -53,7 +53,7 @@ class IndexStore {
     this.meta = data.meta && typeof data.meta === 'object' ? data.meta : {};
     const list = (data.nodes || []).slice().sort((a, b) => a.path.length - b.path.length);
     for (const n of list) {
-      if (n.path === '/') continue;
+      if (n.path === '/') {continue;}
       this._insert(n);
     }
   }
@@ -63,40 +63,40 @@ class IndexStore {
   }
 
   _tomb(k, at) {
-    if (!this.meta.tombstones) this.meta.tombstones = {};
+    if (!this.meta.tombstones) {this.meta.tombstones = {};}
     this.meta.tombstones[k] = at;
   }
 
   _clearTomb(k) {
-    if (!this.meta.tombstones) return;
+    if (!this.meta.tombstones) {return;}
     delete this.meta.tombstones[k];
-    if (!Object.keys(this.meta.tombstones).length) delete this.meta.tombstones;
+    if (!Object.keys(this.meta.tombstones).length) {delete this.meta.tombstones;}
   }
 
   clearTombstonesPrefix(p) {
-    if (!this.meta.tombstones) return;
+    if (!this.meta.tombstones) {return;}
     const k = keyOf(p);
     const pre = k === '/' ? '/' : k + '/';
     for (const tk of Object.keys(this.meta.tombstones)) {
-      if (tk === k || tk.startsWith(pre)) delete this.meta.tombstones[tk];
+      if (tk === k || tk.startsWith(pre)) {delete this.meta.tombstones[tk];}
     }
-    if (!Object.keys(this.meta.tombstones).length) delete this.meta.tombstones;
+    if (!Object.keys(this.meta.tombstones).length) {delete this.meta.tombstones;}
   }
 
   _insert(node) {
     const k = keyOf(node.path);
     const pk = keyOf(parentOf(node.path));
-    if (!this.nodes.has(pk)) this.mkdirp(parentOf(node.path), true);
+    if (!this.nodes.has(pk)) {this.mkdirp(parentOf(node.path), true);}
     this.nodes.set(k, node);
     this.children.get(pk).add(k);
-    if (node.type === 'dir' && !this.children.has(k)) this.children.set(k, new Set());
+    if (node.type === 'dir' && !this.children.has(k)) {this.children.set(k, new Set());}
   }
 
   changed() {
     this.rev++;
     clearTimeout(this._saveTimer);
     this._saveTimer = setTimeout(() => this.saveNow(), 500);
-    if (this.onChange) this.onChange();
+    if (this.onChange) {this.onChange();}
   }
 
   saveNow() {
@@ -111,16 +111,16 @@ class IndexStore {
 
   list(p) {
     const set = this.children.get(keyOf(p));
-    if (!set) return [];
+    if (!set) {return [];}
     return [...set].map((k) => this.nodes.get(k)).filter(Boolean);
   }
 
   mkdirp(p, silent) {
     const n = norm(p);
-    if (n === '/') return this.nodes.get('/');
+    if (n === '/') {return this.nodes.get('/');}
     const existing = this.get(n);
     if (existing) {
-      if (existing.type !== 'dir') throw Object.assign(new Error('A file with that name already exists'), { code: 'ENOTDIR' });
+      if (existing.type !== 'dir') {throw Object.assign(new Error('A file with that name already exists'), { code: 'ENOTDIR' });}
       return existing;
     }
     this.mkdirp(parentOf(n), true);
@@ -128,15 +128,15 @@ class IndexStore {
     const node = { path: n, type: 'dir', mtime: now, ctime: now };
     this._insert(node);
     this._clearTomb(keyOf(n));
-    if (!silent) this.changed(); else this.rev++;
+    if (!silent) {this.changed();} else {this.rev++;}
     return node;
   }
 
   mkdir(p) {
     const n = norm(p);
-    if (this.get(n)) throw Object.assign(new Error('Already exists'), { code: 'EEXIST' });
+    if (this.get(n)) {throw Object.assign(new Error('Already exists'), { code: 'EEXIST' });}
     const parent = this.get(parentOf(n));
-    if (!parent || parent.type !== 'dir') throw Object.assign(new Error('Parent folder does not exist'), { code: 'ENOENT' });
+    if (!parent || parent.type !== 'dir') {throw Object.assign(new Error('Parent folder does not exist'), { code: 'ENOENT' });}
     const node = this.mkdirp(n, true);
     this.changed();
     return node;
@@ -146,12 +146,12 @@ class IndexStore {
   putFile(p, { size, parts, mtime }) {
     const n = norm(p);
     const parent = this.get(parentOf(n));
-    if (!parent || parent.type !== 'dir') throw Object.assign(new Error('Parent folder does not exist'), { code: 'ENOENT' });
+    if (!parent || parent.type !== 'dir') {throw Object.assign(new Error('Parent folder does not exist'), { code: 'ENOENT' });}
     const old = this.get(n);
-    if (old && old.type === 'dir') throw Object.assign(new Error('It is a folder'), { code: 'EISDIR' });
+    if (old && old.type === 'dir') {throw Object.assign(new Error('It is a folder'), { code: 'EISDIR' });}
     const now = Date.now();
     const node = { path: old ? old.path : n, type: 'file', size, parts, mtime: mtime || now, ctime: old ? old.ctime : now };
-    if (old) this.nodes.set(keyOf(n), node); else this._insert(node);
+    if (old) {this.nodes.set(keyOf(n), node);} else {this._insert(node);}
     this._clearTomb(keyOf(n));
     this.changed();
     return old ? old.parts || [] : [];
@@ -160,16 +160,16 @@ class IndexStore {
   /** Remove arquivo ou pasta (recursivo). Retorna todas as partes removidas. */
   remove(p) {
     const k = keyOf(p);
-    if (k === '/') throw Object.assign(new Error('Cannot delete the root'), { code: 'EPERM' });
+    if (k === '/') {throw Object.assign(new Error('Cannot delete the root'), { code: 'EPERM' });}
     const node = this.nodes.get(k);
-    if (!node) throw Object.assign(new Error('Not found'), { code: 'ENOENT' });
+    if (!node) {throw Object.assign(new Error('Not found'), { code: 'ENOENT' });}
     const removed = [];
     const now = Date.now();
     const walk = (key) => {
       const nd = this.nodes.get(key);
-      if (!nd) return;
-      if (nd.type === 'dir') for (const c of [...(this.children.get(key) || [])]) walk(c);
-      else removed.push(...(nd.parts || []));
+      if (!nd) {return;}
+      if (nd.type === 'dir') {for (const c of [...(this.children.get(key) || [])]) {walk(c);}}
+      else {removed.push(...(nd.parts || []));}
       this.nodes.delete(key);
       this.children.delete(key);
       this._tomb(key, now);
@@ -183,18 +183,18 @@ class IndexStore {
   /** Move/renomeia. Só mexe no índice: nada é reenviado ao Telegram. */
   move(from, to, overwrite) {
     const src = this.get(from);
-    if (!src) throw Object.assign(new Error('Source does not exist'), { code: 'ENOENT' });
+    if (!src) {throw Object.assign(new Error('Source does not exist'), { code: 'ENOENT' });}
     const dst = norm(to);
-    if (keyOf(dst) === keyOf(from) && src.path === dst) return [];
+    if (keyOf(dst) === keyOf(from) && src.path === dst) {return [];}
     if ((keyOf(dst) + '/').startsWith(keyOf(from) + '/') && keyOf(dst) !== keyOf(from)) {
       throw Object.assign(new Error('Cannot move a folder into itself'), { code: 'EINVAL' });
     }
     const parent = this.get(parentOf(dst));
-    if (!parent || parent.type !== 'dir') throw Object.assign(new Error('Destination folder does not exist'), { code: 'ENOENT' });
+    if (!parent || parent.type !== 'dir') {throw Object.assign(new Error('Destination folder does not exist'), { code: 'ENOENT' });}
     let removed = [];
     const existing = this.get(dst);
     if (existing && keyOf(dst) !== keyOf(from)) {
-      if (!overwrite) throw Object.assign(new Error('Destination already exists'), { code: 'EEXIST' });
+      if (!overwrite) {throw Object.assign(new Error('Destination already exists'), { code: 'EEXIST' });}
       removed = this.remove(dst);
     }
     // coleta subárvore
@@ -202,7 +202,7 @@ class IndexStore {
     const walk = (key) => {
       const nd = this.nodes.get(key);
       items.push(nd);
-      if (nd.type === 'dir') for (const c of this.children.get(key) || []) walk(c);
+      if (nd.type === 'dir') {for (const c of this.children.get(key) || []) {walk(c);}}
     };
     const srcKey = keyOf(from);
     walk(srcKey);
@@ -223,11 +223,11 @@ class IndexStore {
 
   copy(from, to, overwrite) {
     const src = this.get(from);
-    if (!src) throw Object.assign(new Error('Source does not exist'), { code: 'ENOENT' });
+    if (!src) {throw Object.assign(new Error('Source does not exist'), { code: 'ENOENT' });}
     const dst = norm(to);
     let removed = [];
     if (this.get(dst)) {
-      if (!overwrite) throw Object.assign(new Error('Destination already exists'), { code: 'EEXIST' });
+      if (!overwrite) {throw Object.assign(new Error('Destination already exists'), { code: 'EEXIST' });}
       removed = this.remove(dst);
     }
     const srcPath = src.path;
@@ -235,7 +235,7 @@ class IndexStore {
     const walk = (key) => {
       const nd = this.nodes.get(key);
       items.push(nd);
-      if (nd.type === 'dir') for (const c of this.children.get(key) || []) walk(c);
+      if (nd.type === 'dir') {for (const c of this.children.get(key) || []) {walk(c);}}
     };
     walk(keyOf(from));
     for (const nd of items) {
@@ -251,14 +251,14 @@ class IndexStore {
   /** Mensagens ainda usadas por algum arquivo (cópias compartilham mensagens). Conjunto de tagParte. */
   usedTags() {
     const s = new Set();
-    for (const n of this.nodes.values()) if (n.type === 'file') for (const pt of n.parts || []) s.add(tagParte(pt));
+    for (const n of this.nodes.values()) {if (n.type === 'file') {for (const pt of n.parts || []) {s.add(tagParte(pt));}}}
     return s;
   }
 
   stats() {
     let files = 0, dirs = 0, bytes = 0;
     for (const n of this.nodes.values()) {
-      if (n.type === 'file') { files++; bytes += n.size || 0; } else dirs++;
+      if (n.type === 'file') { files++; bytes += n.size || 0; } else {dirs++;}
     }
     return { files, dirs: dirs - 1, bytes };
   }

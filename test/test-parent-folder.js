@@ -43,7 +43,7 @@ const req = (port, method, p, body) => new Promise((resolve, reject) => {
     res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(ch).toString() }));
   });
   r.on('error', reject);
-  if (body) r.write(body);
+  if (body) {r.write(body);}
   r.end();
 });
 

@@ -1,0 +1,29 @@
+name: CI
+
+# The test suite exercises Windows-specific behaviour (WinFsp, regedit.exe PE icons,
+# PowerShell thumbnail generation), so it runs on windows-latest.
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+        env:
+          # The Electron binary is only needed for the optional large-.exe thumbnail test.
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - name: Check renderer / IPC wiring
+        run: npm run check:wiring
+      - name: Lint
+        run: npm run lint
+      - name: Test
+        run: npm test

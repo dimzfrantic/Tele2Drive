@@ -25,22 +25,23 @@ const RE_CATEGORIA_ANTIGA = new RegExp('^' + PASTA_RAIZ + '/([^/]+)/(' + Object.
 
 function categoria(nome, mime) {
   const ext = path.extname(nome || '').slice(1).toLowerCase();
-  for (const [cat, re] of CATEGORIAS) if (re.test(ext)) return cat;
+  for (const [cat, re] of CATEGORIAS) {if (re.test(ext)) {return cat;}}
   const m = String(mime || '');
-  if (m.startsWith('image/')) return 'Photos';
-  if (m.startsWith('video/')) return 'Videos';
-  if (m.startsWith('audio/')) return 'Music';
-  if (/pdf|msword|officedocument|text\//.test(m)) return 'Documents';
-  if (/android\.package|msdownload|x-msi/.test(m)) return 'Programs';
-  if (/zip|rar|7z|compressed|tar/.test(m)) return 'Archives';
+  if (m.startsWith('image/')) {return 'Photos';}
+  if (m.startsWith('video/')) {return 'Videos';}
+  if (m.startsWith('audio/')) {return 'Music';}
+  if (/pdf|msword|officedocument|text\//.test(m)) {return 'Documents';}
+  if (/android\.package|msdownload|x-msi/.test(m)) {return 'Programs';}
+  if (/zip|rar|7z|compressed|tar/.test(m)) {return 'Archives';}
   return 'Other';
 }
 
 /** Nome válido no Windows. */
 function nomeSeguro(s, padrao) {
+  // eslint-disable-next-line no-control-regex -- Windows forbids ASCII control chars in filenames
   let n = String(s || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
-  if (/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(n)) n = '_' + n;
-  if (!n) n = padrao || 'unnamed';
+  if (/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(n)) {n = '_' + n;}
+  if (!n) {n = padrao || 'unnamed';}
   if (n.length > 150) { const ext = path.extname(n).slice(0, 12); n = n.slice(0, 150 - ext.length) + ext; }
   return n;
 }
@@ -50,10 +51,10 @@ const chaveDaParte = (pt) => (pt.chat ? chaveDoRef(pt.chat) + ':' + pt.msgId : n
 
 /** Caminho livre: "foto.jpg", "foto (2).jpg", ... */
 function caminhoLivre(index, p) {
-  if (!index.get(p)) return p;
+  if (!index.get(p)) {return p;}
   const ext = path.posix.extname(p);
   const base = p.slice(0, p.length - ext.length);
-  for (let i = 2; ; i++) { const c = `${base} (${i})${ext}`; if (!index.get(c)) return c; }
+  for (let i = 2; ; i++) { const c = `${base} (${i})${ext}`; if (!index.get(c)) {return c;} }
 }
 
 /**
@@ -62,19 +63,19 @@ function caminhoLivre(index, p) {
  */
 async function importarConversas(tg, index, conversas, { log, progresso, cancelado } = {}) {
   const conhecidas = new Set();
-  for (const n of index.nodes.values()) if (n.type === 'file') for (const pt of n.parts || []) { const k = chaveDaParte(pt); if (k) conhecidas.add(k); }
+  for (const n of index.nodes.values()) {if (n.type === 'file') {for (const pt of n.parts || []) { const k = chaveDaParte(pt); if (k) {conhecidas.add(k);} }}}
   let total = 0;
   for (const c of conversas) {
-    if (cancelado && cancelado()) break;
+    if (cancelado && cancelado()) {break;}
     const pasta = `${PASTA_RAIZ}/${nomeSeguro(c.title, 'Chat')}`;
     const ck = chaveDoRef(c.ref);
     let maior = c.lastId || 0, novos = 0, vistos = 0;
-    if (progresso) progresso({ conversa: c.title, novos: 0, vistos: 0 });
+    if (progresso) {progresso({ conversa: c.title, novos: 0, vistos: 0 });}
     for await (const { msg, info } of tg.varrerMidia(c.ref, c.lastId || 0)) {
-      if (cancelado && cancelado()) break;
+      if (cancelado && cancelado()) {break;}
       vistos++;
       maior = Math.max(maior, msg.id);
-      if (!info || conhecidas.has(ck + ':' + msg.id)) continue;
+      if (!info || conhecidas.has(ck + ':' + msg.id)) {continue;}
       const dir = `${pasta}/${categoria(info.name, info.mime)}`;
       index.mkdirp(dir, true);
       const p = caminhoLivre(index, `${dir}/${nomeSeguro(info.name, 'file_' + msg.id)}`);
@@ -82,16 +83,16 @@ async function importarConversas(tg, index, conversas, { log, progresso, cancela
       const tombAt = index.meta.tombstones?.[keyOf(p)] || 0;
       if (tombAt >= mtime) { conhecidas.add(ck + ':' + msg.id); continue; }
       const parte = { msgId: msg.id, size: info.size, chat: c.ref };
-      if (info.thumb) parte.thumb = info.thumb;
+      if (info.thumb) {parte.thumb = info.thumb;}
       index.putFile(p, { size: info.size, parts: [parte], mtime });
       conhecidas.add(ck + ':' + msg.id);
       novos++; total++;
-      if (progresso && novos % 10 === 0) progresso({ conversa: c.title, novos, vistos });
+      if (progresso && novos % 10 === 0) {progresso({ conversa: c.title, novos, vistos });}
     }
     c.lastId = maior;
     c.sinc = Date.now();
     index.changed();
-    if (log) log(`Sync: ${c.title} -> ${novos} new file(s).`);
+    if (log) {log(`Sync: ${c.title} -> ${novos} new file(s).`);}
   }
   return total;
 }
@@ -104,17 +105,17 @@ async function importarConversas(tg, index, conversas, { log, progresso, cancela
 function migrarCategorias(index, log) {
   const alvos = [];
   for (const n of index.nodes.values()) {
-    if (n.type === 'dir' && RE_CATEGORIA_ANTIGA.test(n.path)) alvos.push(n.path);
+    if (n.type === 'dir' && RE_CATEGORIA_ANTIGA.test(n.path)) {alvos.push(n.path);}
   }
   let movidos = 0;
   for (const p of alvos) {
     const m = p.match(RE_CATEGORIA_ANTIGA);
     const novo = `${PASTA_RAIZ}/${m[1]}/${CATEGORIAS_ANTIGAS[m[2]]}`;
-    if (index.get(novo)) { if (log) log(`Category migration: kept ${p} (${novo} already exists).`); continue; }
+    if (index.get(novo)) { if (log) {log(`Category migration: kept ${p} (${novo} already exists).`);} continue; }
     try { index.move(p, novo); movidos++; }
-    catch (e) { if (log) log(`Category migration failed for ${p}:`, e.message); }
+    catch (e) { if (log) {log(`Category migration failed for ${p}:`, e.message);} }
   }
-  if (movidos && log) log(`Category migration: ${movidos} folder(s) renamed to English.`);
+  if (movidos && log) {log(`Category migration: ${movidos} folder(s) renamed to English.`);}
   return movidos;
 }
 
@@ -133,12 +134,12 @@ function mesclarMeta(base, local, remoto) {
   }
   out.sync = { ...(remoto?.sync || {}), ...(local?.sync || {}), chats };
   // chave de criptografia: vale a mais nova (troca de senha feita em outro PC)
-  if (local?.cifra || remoto?.cifra) out.cifra = (local?.cifra?.at || 0) >= (remoto?.cifra?.at || 0) ? (local?.cifra || remoto.cifra) : remoto.cifra;
+  if (local?.cifra || remoto?.cifra) {out.cifra = (local?.cifra?.at || 0) >= (remoto?.cifra?.at || 0) ? (local?.cifra || remoto.cifra) : remoto.cifra;}
   // pastas = canais: junta por canal (a mais recente vence; lastId = maior)
   const porCanal = new Map();
   for (const lado of [base?.pastas, remoto?.pastas, local?.pastas]) {
     for (const e of Object.values(lado || {})) {
-      if (!e || !e.ref) continue;
+      if (!e || !e.ref) {continue;}
       const id = String(e.ref.id);
       const atual = porCanal.get(id);
       const lastId = Math.max(atual?.lastId || 0, e.lastId || 0);
@@ -162,30 +163,30 @@ function mesclarIndices(base, local, remoto) {
   const tombstones = {};
   for (const k of new Set([...Object.keys(tl), ...Object.keys(tr)])) {
     const at = Math.max(Number(tl[k]) || 0, Number(tr[k]) || 0);
-    if (at > 0 && !(at > 1e12 && now - at > TOMBSTONE_TTL_MS)) tombstones[k] = at;
+    if (at > 0 && !(at > 1e12 && now - at > TOMBSTONE_TTL_MS)) {tombstones[k] = at;}
   }
   const out = new Map();
   for (const k of new Set([...L.keys(), ...R.keys()])) {
     const b = B.get(k), l = L.get(k), r = R.get(k);
     const sb = assinatura(b), sl = assinatura(l), sr = assinatura(r);
-    let pega = null;
-    if (l && r) pega = sl === sr ? l : sl === sb ? r : sr === sb ? l : ((r.mtime || 0) > (l.mtime || 0) ? r : l);
-    else if (l) pega = b && sl === sb ? null : l;       // apagado no outro computador
-    else pega = b && sr === sb ? null : r;              // apagado neste computador
+    let pega;
+    if (l && r) {pega = sl === sr ? l : sl === sb ? r : sr === sb ? l : ((r.mtime || 0) > (l.mtime || 0) ? r : l);}
+    else if (l) {pega = b && sl === sb ? null : l;}       // apagado no outro computador
+    else {pega = b && sr === sb ? null : r;}              // apagado neste computador
     const tombAt = tombstones[k] || 0;
     if (pega && tombAt) {
       const nodeTime = Math.max(Number(pega.mtime) || 0, Number(pega.ctime) || 0);
-      if (tombAt >= nodeTime) pega = null;
-      else delete tombstones[k];
+      if (tombAt >= nodeTime) {pega = null;}
+      else {delete tombstones[k];}
     }
-    if (pega) out.set(k, pega);
+    if (pega) {out.set(k, pega);}
   }
   const meta = mesclarMeta(base?.meta, local?.meta, remoto?.meta);
-  if (Object.keys(tombstones).length) meta.tombstones = tombstones;
-  else delete meta.tombstones;
+  if (Object.keys(tombstones).length) {meta.tombstones = tombstones;}
+  else {delete meta.tombstones;}
   const nodes = [...out.values()];
   let igual = nodes.length === R.size && nodes.every((n) => assinatura(R.get(keyOf(n.path))) === assinatura(n));
-  if (igual) igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {}) && JSON.stringify(meta.cifra || null) === JSON.stringify(remoto?.meta?.cifra || null) && JSON.stringify(meta.tombstones || {}) === JSON.stringify(remoto?.meta?.tombstones || {});
+  if (igual) {igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {}) && JSON.stringify(meta.cifra || null) === JSON.stringify(remoto?.meta?.cifra || null) && JSON.stringify(meta.tombstones || {}) === JSON.stringify(remoto?.meta?.tombstones || {});}
   return {
     json: { app: 'xerife-teledisco', version: 1, rev: Math.max(local?.rev || 0, remoto?.rev || 0) + (igual ? 0 : 1), nodes, meta },
     igualAoRemoto: igual,
@@ -196,26 +197,26 @@ function mesclarIndices(base, local, remoto) {
 async function reconciliarMensagensPrincipal(tg, index, log, apagarOrfas) {
   const itens = [];
   for (const n of index.nodes.values()) {
-    if (n.type !== 'file') continue;
+    if (n.type !== 'file') {continue;}
     for (const pt of n.parts || []) {
-      if (!pt.chat && Number.isInteger(pt.msgId)) itens.push({ path: n.path, id: pt.msgId });
+      if (!pt.chat && Number.isInteger(pt.msgId)) {itens.push({ path: n.path, id: pt.msgId });}
     }
   }
-  if (!itens.length) return 0;
+  if (!itens.length) {return 0;}
   const sumiram = new Set();
   for (let a = 0; a < itens.length; a += 100) {
     const lote = itens.slice(a, a + 100);
     const existe = await tg.mensagensExistem(null, lote.map((x) => x.id));
-    lote.forEach((x, j) => { if (!existe[j]) sumiram.add(x.path); });
+    lote.forEach((x, j) => { if (!existe[j]) {sumiram.add(x.path);} });
   }
   let removidos = 0;
   for (const p of sumiram) {
-    if (!index.get(p)) continue;
+    if (!index.get(p)) {continue;}
     const restos = index.remove(p);
     removidos++;
-    if (apagarOrfas && restos.length > 1) await apagarOrfas(restos).catch(() => {});
+    if (apagarOrfas && restos.length > 1) {await apagarOrfas(restos).catch(() => {});}
   }
-  if (removidos && log) log(`Main channel: ${removidos} file(s) deleted on Telegram removed from the drive.`);
+  if (removidos && log) {log(`Main channel: ${removidos} file(s) deleted on Telegram removed from the drive.`);}
   return removidos;
 }
 

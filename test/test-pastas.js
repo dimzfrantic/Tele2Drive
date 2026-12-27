@@ -23,12 +23,12 @@ class FakeTG {
   async uploadFile(local, name, caption, onP, ref) { const d = fs.readFileSync(local); return { msgId: this.postar(ref, name, d, caption), size: d.length }; }
   novoEnvio({ nome, ref }) { const ch = []; return { escrever: async (b) => { ch.push(Buffer.from(b)); }, concluir: async (caption) => { const d = Buffer.concat(ch); return { msgId: this.postar(ref, nome, d, caption), size: d.length }; }, cancelar() {} }; }
   async deleteMessages(ids, ref) { const b = this._box(ref); ids.forEach((i) => { b.msgs.delete(i); this.apagadas.push((ref ? ref.id : 'tdc') + ':' + i); }); }
-  async encaminhar(de, ids, para) { const s = this._box(de), d = this._box(para); return ids.map((i) => { const m = s.msgs.get(i); if (!m) return null; const id = d.n++; d.msgs.set(id, { ...m, id }); return id; }); }
+  async encaminhar(de, ids, para) { const s = this._box(de), d = this._box(para); return ids.map((i) => { const m = s.msgs.get(i); if (!m) {return null;} const id = d.n++; d.msgs.set(id, { ...m, id }); return id; }); }
   async mensagensExistem(ref, ids) { const b = this._box(ref); return ids.map((i) => b.msgs.has(i)); }
   async canalExiste(ref) { return this.canais.has(String(ref.id)); }
   async meusCanais() { return [...this.canais.values()].map((c) => ({ id: c.id, hash: c.hash, title: c.title })); }
-  async *varrerCanal(ref, minId) { const b = this._box(ref); for (const m of [...b.msgs.values()].reverse()) if (m.id > minId) yield { msg: m, info: m.info }; }
-  async *readRange(pt, s, e) { const m = this._box(pt.chat || null).msgs.get(pt.msgId); if (!m) throw Object.assign(new Error('sumiu'), { code: 'ENOENT' }); yield m.data.subarray(s, e + 1); }
+  async *varrerCanal(ref, minId) { const b = this._box(ref); for (const m of [...b.msgs.values()].reverse()) {if (m.id > minId) {yield { msg: m, info: m.info };}} }
+  async *readRange(pt, s, e) { const m = this._box(pt.chat || null).msgs.get(pt.msgId); if (!m) {throw Object.assign(new Error('sumiu'), { code: 'ENOENT' });} yield m.data.subarray(s, e + 1); }
 }
 
 function req(port, method, p, body, headers = {}) {
@@ -37,7 +37,7 @@ function req(port, method, p, body, headers = {}) {
       const ch = []; res.on('data', (c) => ch.push(c)); res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(ch) }));
     });
     r.on('error', reject);
-    if (body) r.write(body);
+    if (body) {r.write(body);}
     r.end();
   });
 }
@@ -45,11 +45,10 @@ function req(port, method, p, body, headers = {}) {
 (async () => {
   const tg = new FakeTG();
   const index = new IndexStore(path.join(tmp, 'i.json'));
-  let srv;
   const engine = { index, tg, log: () => {}, apagarOrfas: (p) => srv._deleteOrphans(p) };
   const pa = new Pastas(engine);
   pa._agendar = () => {}; // no teste chamamos processarPendentes na mão
-  srv = new DriveServer({ index, storage: tg, tmpDir: path.join(tmp, 't'), token: 't', log: () => {},
+  const srv = new DriveServer({ index, storage: tg, tmpDir: path.join(tmp, 't'), token: 't', log: () => {},
     ganchos: { canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p) } });
   const port = await srv.listen(0);
   const url = (p) => p;
@@ -122,7 +121,7 @@ function req(port, method, p, body, headers = {}) {
   assert.strictEqual(canalFotos.msgs.size, antes, 'apagar a pasta não apaga o canal');
   await pa.detectar(); await pa.importar();
   assert.ok(!index.get('/Imagens'), 'pasta tirada não volta sozinha');
-  for (const m of canalFotos.msgs.values()) m.date -= 3600; // mensagens antigas (recuperáveis)
+  for (const m of canalFotos.msgs.values()) {m.date -= 3600;} // mensagens antigas (recuperáveis)
   pa.reativar(pa.lista().find((x) => x.path === '/Imagens').chave);
   await pa.importar();
   assert.ok(index.get('/Imagens/2024/c.txt'), 'volta no mesmo caminho (subpasta)');

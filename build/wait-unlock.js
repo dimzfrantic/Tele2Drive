@@ -34,18 +34,18 @@ const limite = limiteMin * 60 * 1000;
 function tentar() {
   const presos = alvos.filter((a) => !livre(a));
   if (!presos.length) {
-    if (!quiet) console.log('outputs are free - starting the build');
+    if (!quiet) {console.log('outputs are free - starting the build');}
     process.exit(0);
   }
   if (Date.now() - inicio > limite) {
     console.log('still locked after ' + limiteMin + ' min:');
-    for (const p of presos) console.log('  ' + path.relative(raiz, p));
+    for (const p of presos) {console.log('  ' + path.relative(raiz, p));}
     console.log('close the app that runs from those files and try again.');
     process.exit(1);
   }
   if (!quiet) {
     const s = Math.round((Date.now() - inicio) / 1000);
-    if (s % 30 === 0) console.log('waiting for the app to close (' + s + 's): ' + presos.map((p) => path.basename(p)).join(', '));
+    if (s % 30 === 0) {console.log('waiting for the app to close (' + s + 's): ' + presos.map((p) => path.basename(p)).join(', '));}
   }
   setTimeout(tentar, 2000);
 }

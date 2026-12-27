@@ -36,7 +36,7 @@ const driveExists = (L) => new Promise((resolve) => {
 
 async function freeLetters(skip) {
   const letters = [];
-  for (let c = 68; c <= 90; c++) letters.push(String.fromCharCode(c));
+  for (let c = 68; c <= 90; c++) {letters.push(String.fromCharCode(c));}
   const used = await Promise.all(letters.map((L) => (L === skip ? true : driveExists(L))));
   return letters.filter((L, i) => !used[i]);
 }
@@ -52,25 +52,25 @@ async function limparCacheAntigo(cacheDir, manter) {
   const fsp = fs.promises;
   const r = { apagados: 0, bytes: 0, mantidas: 0 };
   const meta = path.join(cacheDir, 'vfsMeta'), dados = path.join(cacheDir, 'vfs');
-  let pastas = [];
+  let pastas;
   try { pastas = await fsp.readdir(dados); } catch { return r; }
-  const tamanho = async (d) => { let t = 0; try { for (const e of await fsp.readdir(d, { withFileTypes: true, recursive: true })) if (e.isFile()) { try { t += (await fsp.stat(path.join(e.parentPath || e.path, e.name))).size; } catch {} } } catch {} return t; };
+  const tamanho = async (d) => { let t = 0; try { for (const e of await fsp.readdir(d, { withFileTypes: true, recursive: true })) {if (e.isFile()) { try { t += (await fsp.stat(path.join(e.parentPath || e.path, e.name))).size; } catch { /* stat failed */ } }} } catch { /* readdir failed */ } return t; };
   const temPendente = async (d) => {
     try {
       for (const e of await fsp.readdir(d, { withFileTypes: true, recursive: true })) {
-        if (!e.isFile()) continue;
+        if (!e.isFile()) {continue;}
         const txt = await fsp.readFile(path.join(e.parentPath || e.path, e.name), 'utf8').catch(() => '');
-        if (/"Dirty":\s*true/.test(txt)) return true;
+        if (/"Dirty":\s*true/.test(txt)) {return true;}
       }
-    } catch {}
+    } catch { /* ignore read errors */ }
     return false;
   };
   for (const p of pastas) {
-    if (manter && p === manter) continue;
+    if (manter && p === manter) {continue;}
     if (await temPendente(path.join(meta, p))) { r.mantidas++; continue; }
     r.bytes += await tamanho(path.join(dados, p));
-    await fsp.rm(path.join(dados, p), { recursive: true, force: true }).catch(() => {});
-    await fsp.rm(path.join(meta, p), { recursive: true, force: true }).catch(() => {});
+    await fsp.rm(path.join(dados, p), { recursive: true, force: true }).catch(() => { /* ignore */ });
+    await fsp.rm(path.join(meta, p), { recursive: true, force: true }).catch(() => { /* ignore */ });
     r.apagados++;
   }
   return r;
@@ -87,15 +87,15 @@ class Mounter {
     this.rc = null; // { url, auth } remote control of the rclone mount (cache mode only)
   }
 
-  _emptyConf() { const p = path.join(this.cacheDir, 'rclone-vazio.conf'); if (!fs.existsSync(p)) fs.writeFileSync(p, ''); return p; }
+  _emptyConf() { const p = path.join(this.cacheDir, 'rclone-vazio.conf'); if (!fs.existsSync(p)) {fs.writeFileSync(p, '');} return p; }
 
   hasRclone() { return fs.existsSync(this.rclonePath); }
 
   async mount({ letter, port, token, label, cacheSizeGB, comCache }) {
     letter = String(letter || 'T').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'T';
-    if (await driveExists(letter)) throw new Error(`Drive ${letter}: is already in use. Pick another one.`);
-    if (this.hasRclone() && winfspInstalled()) return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache });
-    if (!winfspInstalled()) this.log('WinFsp not found — using the native Windows mode (50 MB limit per file).');
+    if (await driveExists(letter)) {throw new Error(`Drive ${letter}: is already in use. Pick another one.`);}
+    if (this.hasRclone() && winfspInstalled()) {return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache });}
+    if (!winfspInstalled()) {this.log('WinFsp not found — using the native Windows mode (50 MB limit per file).');}
     return this._mountNetUse({ letter, port });
   }
 
@@ -152,13 +152,13 @@ class Mounter {
     let lastErr = '';
     // avisos normais do modo direto (o Windows tenta reservar o tamanho do arquivo antes de copiar)
     const RUIDO = /can't change size without --vfs-cache-mode|is recommended for this remote|symlinks not supported|have no hashes in common/i;
-    const onData = (d) => { for (const s of d.toString().split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) { if (RUIDO.test(s)) continue; lastErr = s; this.log('[rclone]', s); } };
+    const onData = (d) => { for (const s of d.toString().split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) { if (RUIDO.test(s)) {continue;} lastErr = s; this.log('[rclone]', s); } };
     proc.stdout.on('data', onData);
     proc.stderr.on('data', onData);
     let exited = false;
-    proc.on('exit', (code) => { exited = true; this.log('rclone exited with code', code); if (this.proc === proc) { this.proc = null; this.mode = null; this.letter = null; this.rc = null; if (this.onUnexpectedExit) this.onUnexpectedExit(code); } });
+    proc.on('exit', (code) => { exited = true; this.log('rclone exited with code', code); if (this.proc === proc) { this.proc = null; this.mode = null; this.letter = null; this.rc = null; if (this.onUnexpectedExit) {this.onUnexpectedExit(code);} } });
     for (let i = 0; i < 60; i++) {
-      if (exited) throw new Error('rclone could not mount: ' + lastErr);
+      if (exited) {throw new Error('rclone could not mount: ' + lastErr);}
       if (await driveExists(letter)) { this.mode = 'rclone'; this.letter = letter; return { mode: 'rclone', letter }; }
       await sleep(500);
     }
@@ -175,41 +175,41 @@ class Mounter {
    * the mount is not in cache mode. Only names/sizes leave rclone; nothing is modified here.
    */
   async filaRclone() {
-    if (!this.rc) return [];
+    if (!this.rc) {return [];}
     try {
       const r = await fetch(`${this.rc.url}/vfs/queue`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: this.rc.auth }, body: '{}',
       });
-      if (!r.ok) return [];
+      if (!r.ok) {return [];}
       const j = await r.json();
-      if (!Array.isArray(j.queue)) return [];
+      if (!Array.isArray(j.queue)) {return [];}
       return j.queue.map((q) => ({ id: q.id, name: String(q.name), size: Number(q.size) || 0, uploading: !!q.uploading, tries: Number(q.tries) || 0 }));
     } catch { return []; }
   }
 
   /** Cancels a pending cache upload by removing the file from the mount (rclone drops the cache entry). */
   async cancelarPendente(name) {
-    if (!this.letter) return false;
+    if (!this.letter) {return false;}
     const win = `${this.letter}:\\` + String(name).split('/').join('\\');
     try { await fs.promises.unlink(win); return true; }
-    catch (e) { if (e.code === 'ENOENT') return true; throw e; }
+    catch (e) { if (e.code === 'ENOENT') {return true;} throw e; }
   }
 
   async _mountNetUse({ letter, port }) {
     await this._run('sc', ['start', 'WebClient']);
     const r = await this._run('net', ['use', `${letter}:`, `http://127.0.0.1:${port}/`, '/persistent:no']);
-    if (!r.ok) throw new Error('Native mode failed (net use): ' + r.out.trim() + '\nInstall WinFsp (winfsp.dev) for full mode.');
+    if (!r.ok) {throw new Error('Native mode failed (net use): ' + r.out.trim() + '\nInstall WinFsp (winfsp.dev) for full mode.');}
     this.mode = 'netuse'; this.letter = letter;
     return { mode: 'netuse', letter };
   }
 
   async unmount() {
     const letter = this.letter;
-    if (this.mode === 'netuse' && letter) await this._run('net', ['use', `${letter}:`, '/delete', '/y']);
+    if (this.mode === 'netuse' && letter) {await this._run('net', ['use', `${letter}:`, '/delete', '/y']);}
     if (this.proc) {
       const p = this.proc;
       this.proc = null;
-      try { p.kill(); } catch {}
+      try { p.kill(); } catch { /* kill best-effort */ }
       // garante que o processo saiu (o WinFsp desmonta junto)
       await this._run('taskkill', ['/PID', String(p.pid), '/T', '/F']);
     }

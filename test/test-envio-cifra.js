@@ -15,7 +15,6 @@ const { mesclarIndices } = require('../src/sync');
 
 const MB = 1024 * 1024;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
 
 /** Telegram falso: guarda os pedaços recebidos (SaveFilePart/SaveBigFilePart) e monta o arquivo no sendFile. */
 function telegramFalso(tg) {
@@ -30,11 +29,11 @@ function telegramFalso(tg) {
       await sleep(2);
       simult--;
       const k = req.fileId.toString();
-      if (!arquivos.has(k)) arquivos.set(k, new Map());
+      if (!arquivos.has(k)) {arquivos.set(k, new Map());}
       arquivos.get(k).set(req.filePart, Buffer.from(req.bytes));
       const grande = req instanceof Api.upload.SaveBigFilePart;
       reg.chamadas.push({ grande, parte: req.filePart, total: grande ? req.fileTotalParts : null, tam: req.bytes.length });
-      if (grande) totais.set(k, req.fileTotalParts);
+      if (grande) {totais.set(k, req.fileTotalParts);}
       return true;
     },
   };
@@ -43,7 +42,7 @@ function telegramFalso(tg) {
     const f = o.file, k = f.id.toString();
     const partes = arquivos.get(k);
     assert.strictEqual(partes.size, f.parts, 'número de partes confere');
-    if (f instanceof Api.InputFileBig) assert.strictEqual(totais.get(k), f.parts, 'o último pedaço grande leva o total certo');
+    if (f instanceof Api.InputFileBig) {assert.strictEqual(totais.get(k), f.parts, 'o último pedaço grande leva o total certo');}
     const dados = Buffer.concat([...Array(f.parts).keys()].map((i) => partes.get(i)));
     const id = n++;
     msgs.set(id, { id, dados, nome: o.attributes[0].fileName, legenda: o.caption, grande: f instanceof Api.InputFileBig });
@@ -57,7 +56,7 @@ function telegramFalso(tg) {
 function put(port, p, body, chunked) {
   return new Promise((resolve, reject) => {
     const headers = { Authorization: 'Bearer t' };
-    if (!chunked) headers['Content-Length'] = body.length;
+    if (!chunked) {headers['Content-Length'] = body.length;}
     const r = http.request({ host: '127.0.0.1', port, method: 'PUT', path: p, headers }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
     r.on('error', reject);
     (async () => { for (let o = 0; o < body.length; o += 300 * 1024) { r.write(body.subarray(o, o + 300 * 1024)); await sleep(1); } r.end(); })();
@@ -85,7 +84,7 @@ function get(port, p, range) {
   const claro = crypto.randomBytes(3 * MB + 77);
   const c = cifra.novoCifrador(chave);
   const cif = Buffer.concat([c.cifrar(claro.subarray(0, 1000)), c.cifrar(claro.subarray(1000))]);
-  for (const o of [0, 5, 16, 1000, MB, MB + 3, 3 * MB + 70]) assert.ok(cifra.aplicarCTR(chave, c.iv, o, cif.subarray(o, o + 5000)).equals(claro.subarray(o, o + 5000)), 'CTR no byte ' + o);
+  for (const o of [0, 5, 16, 1000, MB, MB + 3, 3 * MB + 70]) {assert.ok(cifra.aplicarCTR(chave, c.iv, o, cif.subarray(o, o + 5000)).equals(claro.subarray(o, o + 5000)), 'CTR no byte ' + o);}
   console.log('OK: cofre com senha (certa/errada/troca) e CTR em qualquer posição');
 
   // ---------- envio direto pelo servidor da unidade ----------

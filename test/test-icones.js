@@ -23,7 +23,7 @@ const EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'regedit.exe');
   assert.ok(pedidos.length <= 2, `miniatura baixou ${pedidos.length} pedaços (esperado <= 2)`);
   pedidos = []; maxSimult = 0;
   let total = 0;
-  for await (const b of tg.readRange(part, 0, 16 * MB - 1)) total += b.length;
+  for await (const b of tg.readRange(part, 0, 16 * MB - 1)) {total += b.length;}
   assert.strictEqual(total, 16 * MB);
   assert.strictEqual(maxSimult, 4, 'leitura contínua (cópia) acelera para 4 em paralelo');
   console.log('OK: ler o começo baixa 1-2 pedaços; cópia continua em 4 paralelos');
@@ -35,8 +35,12 @@ const EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'regedit.exe');
   assert.strictEqual(regiaoIconesPE(Buffer.from('não é exe')), null);
   console.log(`OK: ícones do regedit.exe ficam em ${r.inicio}..${r.inicio + r.tam} (${exe.length} bytes)`);
 
-  // .exe grande (ícones no fim): ao abrir a pasta, busca o começo E o pedaço dos ícones; depois vem do disco
+  // .exe grande (ícones no fim): ao abrir a pasta, busca o começo E o pedaço dos ícones; depois vem do disco.
+  // electron.exe só existe depois que o binário do Electron foi baixado (npm install / electron install).
   const ELECTRON = path.join(__dirname, '..', 'node_modules', 'electron', 'dist', 'electron.exe');
+  if (!fs.existsSync(ELECTRON)) {
+    console.log('SKIP: .exe grande (node_modules/electron/dist/electron.exe ausente)');
+  } else {
   const fd = fs.openSync(ELECTRON, 'r');
   const tamGrande = fs.fstatSync(fd).size;
   const lerArq = (o, n) => { const b = Buffer.alloc(Math.min(n, tamGrande - o)); fs.readSync(fd, b, 0, b.length, o); return b; };
@@ -54,17 +58,18 @@ const EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'regedit.exe');
   const pexe = { msgId: 7, size: tamGrande, chat: { type: 'self' } };
   const t1 = falso();
   t1.preaquecer([{ path: '/Programas/app.exe', parts: [pexe] }]);
-  for (let i = 0; i < 100 && (t1._trabalhando || t1._filaPrev.length); i++) await sleep(20);
+  for (let i = 0; i < 100 && (t1._trabalhando || t1._filaPrev.length); i++) {await sleep(20);}
   await sleep(100);
   const esperado = [0];
-  for (let o = Math.floor(pe.inicio / MB) * MB; o < pe.inicio + pe.tam; o += MB) if (o > 0) esperado.push(o);
+  for (let o = Math.floor(pe.inicio / MB) * MB; o < pe.inicio + pe.tam; o += MB) {if (o > 0) {esperado.push(o);}}
   assert.deepStrictEqual([...new Set(baixados)].sort((a, b) => a - b), esperado);
   const t2 = falso(); baixados = [];
-  const ler = async (s, e) => { const out = []; for await (const b of t2.readRange(pexe, s, e)) out.push(b); return Buffer.concat(out); };
+  const ler = async (s, e) => { const out = []; for await (const b of t2.readRange(pexe, s, e)) {out.push(b);} return Buffer.concat(out); };
   assert.ok((await ler(0, 4095)).equals(grande.subarray(0, 4096)));
   assert.ok((await ler(pe.inicio, pe.inicio + 999)).equals(grande.subarray(pe.inicio, pe.inicio + 1000)));
   assert.deepStrictEqual(baixados, [], 'cabeçalho e ícones vieram do cache em disco');
   console.log('OK: .exe — começo e pedaço dos ícones pré-carregados e guardados');
+  }
 
   // ---------- pré-carregador do Windows (thumbcache/iconcache) ----------
   const pasta = path.join(tmp, 'unidade');
@@ -76,10 +81,10 @@ const EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'regedit.exe');
   fs.writeFileSync(path.join(pasta, 'nota.txt'), 'x'); // não precisa de miniatura
   const raiz = pasta.slice(2).replace(/\\/g, '/'); // sem "C:"
   const nodes = new Map();
-  for (const a of [...arqs, 'nota.txt']) nodes.set(a, { type: 'file', path: `${raiz}/${a}`, size: 10, mtime: 1 });
+  for (const a of [...arqs, 'nota.txt']) {nodes.set(a, { type: 'file', path: `${raiz}/${a}`, size: 10, mtime: 1 });}
   const m = new Miniaturas({ dir: tmp, index: { nodes }, letra: () => pasta[0] });
   m.iniciar(0);
-  for (let i = 0; i < 900 && (m.info().feitos < arqs.length); i++) await sleep(100);
+  for (let i = 0; i < 900 && (m.info().feitos < arqs.length); i++) {await sleep(100);}
   const inf = m.info();
   m.parar();
   assert.strictEqual(inf.total, arqs.length, 'só arquivos com ícone/miniatura entram');

@@ -23,7 +23,7 @@ const msgs = [
   { id: 15, date: 1700000500, info: { name: 'filme:parte 1?.mkv', size: 9000, mime: 'video/x-matroska' } },
 ];
 const tg = {
-  async *varrerMidia(ref, minId) { for (const m of msgs) if (m.id > minId) yield { msg: { id: m.id, date: m.date }, info: m.info }; },
+  async *varrerMidia(ref, minId) { for (const m of msgs) {if (m.id > minId) {yield { msg: { id: m.id, date: m.date }, info: m.info };}} },
 };
 
 (async () => {
@@ -125,7 +125,7 @@ const tg = {
 
   // migração das pastas de categoria em português -> inglês (só o índice muda)
   const mi = new IndexStore(path.join(tmp, 'mig.json'));
-  for (const d of ['/Telegram/Chat A/Fotos', '/Telegram/Chat A/Vídeos', '/Fotos']) mi.mkdirp(d, true);
+  for (const d of ['/Telegram/Chat A/Fotos', '/Telegram/Chat A/Vídeos', '/Fotos']) {mi.mkdirp(d, true);}
   mi.putFile('/Telegram/Chat A/Fotos/velha.jpg', { size: 3, parts: [{ msgId: 77, size: 3 }] });
   mi.putFile('/Telegram/Chat A/Vídeos/clipe.mp4', { size: 4, parts: [{ msgId: 78, size: 4 }] });
   mi.putFile('/Fotos/da-raiz.jpg', { size: 5, parts: [{ msgId: 79, size: 5 }] }); // pasta do usuário: não pode mexer
@@ -165,7 +165,7 @@ const tg = {
   tgStub.client = {
     async getMessages(_peer, opts) {
       // Simulate Telegram search lag: search returns only stale id 140, while timeline has 145
-      if (opts.search) return [mkIdxMsg(140)];
+      if (opts.search) {return [mkIdxMsg(140)];}
       return [mkIdxMsg(145), mkIdxMsg(140)];
     },
     async downloadMedia(m) { downloaded++; return Buffer.from(JSON.stringify({ rev: m.id, nodes: [], meta: {} })); },

@@ -22,10 +22,10 @@ function tamanho(p) {
   let total = 0;
   let st;
   try { st = fs.lstatSync(p); } catch { return 0; }
-  if (!st.isDirectory()) return st.size;
-  let itens = [];
+  if (!st.isDirectory()) {return st.size;}
+  let itens;
   try { itens = fs.readdirSync(p); } catch { return 0; }
-  for (const nome of itens) total += tamanho(path.join(p, nome));
+  for (const nome of itens) {total += tamanho(path.join(p, nome));}
   return total;
 }
 
@@ -41,9 +41,9 @@ try { nomes = fs.readdirSync(tmp); } catch (e) {
   process.exit(1);
 }
 for (const nome of nomes) {
-  if (!PADROES.some((re) => re.test(nome))) continue;
+  if (!PADROES.some((re) => re.test(nome))) {continue;}
   const p = path.join(tmp, nome);
-  try { if (!fs.lstatSync(p).isDirectory()) continue; } catch { continue; }
+  try { if (!fs.lstatSync(p).isDirectory()) {continue;} } catch { continue; }
   alvos.push(p);
 }
 
@@ -51,18 +51,18 @@ for (const nome of nomes) {
 // exit; a killed run leaves ~450 MB behind. Identify ours by the vendor bundle it ships
 // (winfsp.msi) rather than guessing at the random name.
 for (const nome of nomes) {
-  if (!/^[A-Za-z0-9]{20,40}$/.test(nome)) continue;
+  if (!/^[A-Za-z0-9]{20,40}$/.test(nome)) {continue;}
   const p = path.join(tmp, nome);
-  if (alvos.includes(p)) continue;
-  try { if (!fs.lstatSync(p).isDirectory()) continue; } catch { continue; }
-  if (!fs.existsSync(path.join(p, 'resources', 'vendor', 'winfsp.msi'))) continue;
+  if (alvos.includes(p)) {continue;}
+  try { if (!fs.lstatSync(p).isDirectory()) {continue;} } catch { continue; }
+  if (!fs.existsSync(path.join(p, 'resources', 'vendor', 'winfsp.msi'))) {continue;}
   alvos.push(p);
 }
 
 if (all) {
   for (const sub of ['dist', 'dist-public']) {
     const unpacked = path.join(root, sub, 'win-unpacked');
-    if (fs.existsSync(unpacked)) alvos.push(unpacked);
+    if (fs.existsSync(unpacked)) {alvos.push(unpacked);}
   }
 }
 
@@ -77,11 +77,11 @@ for (const p of alvos) {
   }
 }
 
-if (!alvos.length) console.log('nothing to clean in', tmp);
+if (!alvos.length) {console.log('nothing to clean in', tmp);}
 if (travados.length) {
   console.log('');
   console.log('skipped (in use):');
-  for (const [p, motivo] of travados) console.log(' ', p, '-', motivo);
+  for (const [p, motivo] of travados) {console.log(' ', p, '-', motivo);}
   console.log('close the running app (including a portable copy in the tray) and run again');
 }
 

@@ -21,9 +21,9 @@ function parseVersao(v) {
 function comparar(a, b) {
   const pa = parseVersao(a);
   const pb = parseVersao(b);
-  if (!pa || !pb) return 0;
+  if (!pa || !pb) {return 0;}
   for (let i = 0; i < 3; i++) {
-    if (pa[i] !== pb[i]) return pa[i] < pb[i] ? -1 : 1;
+    if (pa[i] !== pb[i]) {return pa[i] < pb[i] ? -1 : 1;}
   }
   return 0;
 }
@@ -31,16 +31,16 @@ function comparar(a, b) {
 // The cache is only good while it is younger than the interval.
 function precisaChecar(cache, agora = Date.now(), intervalo = INTERVALO_MS) {
   const t = Number(cache && cache.checadoEm);
-  if (!Number.isFinite(t) || t <= 0) return true;
+  if (!Number.isFinite(t) || t <= 0) {return true;}
   return agora - t >= intervalo;
 }
 
 // What to show the user: null, or { versao, url } for a release newer than the running one.
 // A version the user chose to skip stays hidden until something even newer shows up.
 function avaliar({ atual, cache, ignorada }) {
-  if (!cache || !cache.tag) return null;
-  if (comparar(cache.tag, atual) <= 0) return null;
-  if (ignorada && comparar(ignorada, cache.tag) >= 0) return null;
+  if (!cache || !cache.tag) {return null;}
+  if (comparar(cache.tag, atual) <= 0) {return null;}
+  if (ignorada && comparar(ignorada, cache.tag) >= 0) {return null;}
   return {
     versao: String(cache.tag).replace(/^v/i, ''),
     url: cache.url || URL_PREFIXO + cache.tag,
@@ -69,9 +69,9 @@ function httpJson(url, { timeout = TIMEOUT_MS } = {}) {
         }
         let corpo = '';
         res.setEncoding('utf8');
-        res.on('data', (c) => { corpo += c; if (corpo.length > 512 * 1024) req.destroy(new Error('response too large')); });
+        res.on('data', (c) => { corpo += c; if (corpo.length > 512 * 1024) {req.destroy(new Error('response too large'));} });
         res.on('end', () => {
-          try { resolve(JSON.parse(corpo)); } catch (e) { reject(new Error('invalid JSON')); }
+          try { resolve(JSON.parse(corpo)); } catch { reject(new Error('invalid JSON')); }
         });
       });
       req.on('timeout', () => req.destroy(new Error('timeout')));
@@ -85,9 +85,9 @@ function httpJson(url, { timeout = TIMEOUT_MS } = {}) {
 async function buscarRelease({ fetchJson } = {}) {
   const pegar = fetchJson || httpJson;
   const j = await pegar(API_URL);
-  if (!j || typeof j !== 'object') throw new Error('empty response');
-  if (j.draft || j.prerelease) throw new Error('latest release is a draft or prerelease');
-  if (!parseVersao(j.tag_name)) throw new Error(`unexpected tag: ${j.tag_name}`);
+  if (!j || typeof j !== 'object') {throw new Error('empty response');}
+  if (j.draft || j.prerelease) {throw new Error('latest release is a draft or prerelease');}
+  if (!parseVersao(j.tag_name)) {throw new Error(`unexpected tag: ${j.tag_name}`);}
   return { tag: String(j.tag_name), url: j.html_url || URL_PREFIXO + j.tag_name };
 }
 

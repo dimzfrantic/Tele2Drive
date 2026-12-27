@@ -95,7 +95,7 @@ app.whenReady().then(async () => {
     webPreferences: { preload: path.join(__dirname, 'stub-preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   await win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-  win.webContents.on('console-message', (_e, level, msg) => { if (level >= 2) console.log('[page]', msg); });
+  win.webContents.on('console-message', (_e, level, msg) => { if (level >= 2) {console.log('[page]', msg);} });
   let out;
   try {
     out = await win.webContents.executeJavaScript(PROBE, true);
@@ -123,7 +123,7 @@ app.whenReady().then(async () => {
       if (!ok) { falhas++; console.log(`FAIL ${caso}.${campo}: esperado ${JSON.stringify(valor)}, veio ${JSON.stringify(real)}`); }
     }
   }
-  if (!falhas) console.log('ALL OK: login flow states behave as specified');
-  else console.log(`${falhas} check(s) failed`);
+  if (!falhas) {console.log('ALL OK: login flow states behave as specified');}
+  else {console.log(`${falhas} check(s) failed`);}
   app.exit(falhas ? 1 : 0);
 });

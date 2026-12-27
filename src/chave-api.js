@@ -15,7 +15,7 @@ function lerChaveEmbutida() {
   }
   try {
     const j = JSON.parse(xor(Buffer.from(fs.readFileSync(ARQ, 'utf8').trim(), 'base64')).toString('utf8'));
-    if (/^\d+$/.test(String(j.apiId)) && /^[a-f0-9]{32}$/i.test(j.apiHash)) return { apiId: String(j.apiId), apiHash: j.apiHash };
+    if (/^\d+$/.test(String(j.apiId)) && /^[a-f0-9]{32}$/i.test(j.apiHash)) {return { apiId: String(j.apiId), apiHash: j.apiHash };}
   } catch {}
   return null;
 }

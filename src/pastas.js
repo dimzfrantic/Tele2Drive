@@ -28,15 +28,15 @@ class Pastas {
   get tg() { return this.e.tg; }
   log(...a) { this.e.log(...a); }
 
-  mapa() { const m = this.index.meta; if (!m.pastas || typeof m.pastas !== 'object') m.pastas = {}; return m.pastas; }
+  mapa() { const m = this.index.meta; if (!m.pastas || typeof m.pastas !== 'object') {m.pastas = {};} return m.pastas; }
 
   /** Pasta da raiz que contém p ("/Fotos/2024/a.jpg" -> "/Fotos"); null para a raiz e para \Telegram. */
   topo(p) {
     const n = norm(p);
     const seg = n.split('/')[1];
-    if (!seg) return null;
+    if (!seg) {return null;}
     const t = '/' + seg;
-    if (keyOf(t) === keyOf(PASTA_RAIZ)) return null;
+    if (keyOf(t) === keyOf(PASTA_RAIZ)) {return null;}
     return t;
   }
 
@@ -46,17 +46,17 @@ class Pastas {
   /** Canal onde guardar um arquivo novo em p (null = canal principal do TeleDisco). Cria o canal se precisar. */
   async canalPara(p) {
     const top = this.topo(p);
-    if (!top || norm(p) === top) return null;
+    if (!top || norm(p) === top) {return null;}
     const node = this.index.get(top);
-    if (!node || node.type !== 'dir') return null;
+    if (!node || node.type !== 'dir') {return null;}
     const e = this.entrada(top);
-    if (e && !e.off) return e.ref;
+    if (e && !e.off) {return e.ref;}
     return (await this._criar(top)).ref;
   }
 
   _criar(top) {
     const k = keyOf(top);
-    if (this._criando.has(k)) return this._criando.get(k);
+    if (this._criando.has(k)) {return this._criando.get(k);}
     const pr = (async () => {
       const antiga = this.mapa()[k];
       if (antiga && antiga.off) { // a pasta voltou: reaproveita o canal antigo
@@ -89,7 +89,7 @@ class Pastas {
         e.path = paraTop; e.title = baseOf(paraTop); e.at = Date.now();
         this.mapa()[keyOf(paraTop)] = e;
         this.index.changed();
-        if (!e.off) this.tg.renomearCanal(e.ref, e.title).then(() => this.log(`Channel renamed to "${e.title}".`)).catch((x) => this.log('Could not rename the channel:', x.errorMessage || x.message));
+        if (!e.off) {this.tg.renomearCanal(e.ref, e.title).then(() => this.log(`Channel renamed to "${e.title}".`)).catch((x) => this.log('Could not rename the channel:', x.errorMessage || x.message));}
         return;
       }
       // a pasta deixou de ser da raiz: o canal fica guardado (desligado)
@@ -102,7 +102,7 @@ class Pastas {
   antesDeApagar(p) {
     const top = this.topo(p);
     const e = this.entrada(top);
-    if (!e || norm(p) !== top || e.off) return false;
+    if (!e || norm(p) !== top || e.off) {return false;}
     e.off = true; e.at = Date.now();
     this.index.changed();
     this.log(`Folder "${baseOf(top)}" removed from the drive. The channel "${e.title}" and the files stay on Telegram (you can bring it back in the Sync tab).`);
@@ -120,7 +120,7 @@ class Pastas {
     this.pendentes.clear();
     for (const top of lista) {
       const node = this.index.get(top);
-      if (!node || node.type !== 'dir') continue;
+      if (!node || node.type !== 'dir') {continue;}
       const e = this.entrada(top);
       const ref = e && !e.off ? e.ref : (await this._criar(top)).ref;
       await this.realocar(top, ref);
@@ -133,12 +133,12 @@ class Pastas {
     const walk = (k) => {
       for (const ck of this.index.children.get(k) || []) {
         const n = this.index.nodes.get(ck);
-        if (!n) continue;
+        if (!n) {continue;}
         if (n.type === 'dir') { walk(ck); continue; }
         (n.parts || []).forEach((pt, i) => {
-          if (pt.chat && pt.chat.type === 'channel' && String(pt.chat.id) === String(ref.id)) return;
+          if (pt.chat && pt.chat.type === 'channel' && String(pt.chat.id) === String(ref.id)) {return;}
           const og = pt.chat ? JSON.stringify(pt.chat) : 'tdc';
-          if (!grupos.has(og)) grupos.set(og, []);
+          if (!grupos.has(og)) {grupos.set(og, []);}
           grupos.get(og).push({ n, i });
         });
       }
@@ -154,7 +154,7 @@ class Pastas {
         catch (x) { this.log('Could not move files into the folder channel:', x.errorMessage || x.message); continue; }
         const antigos = [];
         lote.forEach((x, j) => {
-          if (!novos[j]) return;
+          if (!novos[j]) {return;}
           const velho = x.n.parts[x.i];
           antigos.push(velho);
           x.n.parts[x.i] = { ...velho, msgId: novos[j], chat: ref, dono: true };
@@ -164,7 +164,7 @@ class Pastas {
         await this.e.apagarOrfas(antigos);
       }
     }
-    if (movidos) this.log(`${movidos} file(s) stored in the channel of folder ${top}.`);
+    if (movidos) {this.log(`${movidos} file(s) stored in the channel of folder ${top}.`);}
   }
 
   // ---------- canais criados no celular ----------
@@ -177,7 +177,7 @@ class Pastas {
       vistos.add(String(c.id));
       const e = this.porCanal(c.id);
       if (e) {
-        if (e.off || c.title === e.title) continue;
+        if (e.off || c.title === e.title) {continue;}
         const novo = '/' + nomeSeguro(c.title, 'Channel');
         if (keyOf(novo) !== keyOf(e.path) && !this.index.get(novo) && this.index.get(e.path)) {
           this.index.move(e.path, novo);
@@ -190,12 +190,12 @@ class Pastas {
         this.index.changed();
         continue;
       }
-      if (chats['c' + c.id] && chats['c' + c.id].on) continue; // já vem pela aba Sincronizar (\Telegram)
+      if (chats['c' + c.id] && chats['c' + c.id].on) {continue;} // já vem pela aba Sincronizar (\Telegram)
       let p = '/' + nomeSeguro(c.title, 'Channel');
       const existente = this.index.get(p);
-      if (existente && existente.type !== 'dir') continue;
+      if (existente && existente.type !== 'dir') {continue;}
       const ocupada = this.entrada(p);
-      if (ocupada && !ocupada.off) { p = p + ' (channel)'; if (this.index.get(p) || this.entrada(p)) continue; }
+      if (ocupada && !ocupada.off) { p = p + ' (channel)'; if (this.index.get(p) || this.entrada(p)) {continue;} }
       this.index.mkdirp(p, true);
       this.mapa()[keyOf(p)] = { path: this.index.get(p).path, title: c.title, ref: { type: 'channel', id: String(c.id), hash: String(c.hash) }, lastId: 0, at: Date.now() };
       this.index.changed();
@@ -205,14 +205,14 @@ class Pastas {
     // Entradas já tiradas da unidade (off) também são checadas: senão uma pasta "fora da unidade"
     // cujo canal foi apagado ficaria na lista para sempre.
     for (const [chave, e] of Object.entries(this.mapa())) {
-      if (vistos.has(String(e.ref.id))) continue;
+      if (vistos.has(String(e.ref.id))) {continue;}
       if (await this.tg.canalExiste(e.ref)) {
         // Reachable but not listed: keep it, but say so — this is what a "still in the list"
         // entry looks like when the channel is hidden from the dialog list.
         this.log(`Folder "${e.title}" is not in the channel list but the channel still answers; keeping it.`);
         continue;
       }
-      if (this.index.get(e.path)) this.index.remove(e.path);
+      if (this.index.get(e.path)) {this.index.remove(e.path);}
       delete this.mapa()[chave];
       this.index.changed();
       this.log(`The channel "${e.title}" was deleted on Telegram: removed from the folder list.`);
@@ -222,45 +222,45 @@ class Pastas {
   /** Traz para as pastas o que foi enviado direto nos canais (pelo celular, por exemplo). */
   async importar() {
     const conhecidas = new Set();
-    for (const n of this.index.nodes.values()) if (n.type === 'file') for (const pt of n.parts || []) conhecidas.add(tag(pt));
+    for (const n of this.index.nodes.values()) {if (n.type === 'file') {for (const pt of n.parts || []) {conhecidas.add(tag(pt));}}}
     let total = 0;
     for (const e of Object.values(this.mapa())) {
-      if (e.off) continue;
-      if (!this.index.get(e.path)) this.index.mkdirp(e.path, true);
+      if (e.off) {continue;}
+      if (!this.index.get(e.path)) {this.index.mkdirp(e.path, true);}
       const ck = 'c' + e.ref.id;
       let maior = e.lastId || 0, novos = 0, menorAdiado = Infinity;
       for await (const { msg, info } of this.tg.varrerCanal(e.ref, e.lastId || 0)) {
         maior = Math.max(maior, msg.id);
-        if (!info || conhecidas.has(ck + ':' + msg.id)) continue;
+        if (!info || conhecidas.has(ck + ':' + msg.id)) {continue;}
         const legenda = String(msg.message || '');
         let destino = `${e.path}/${nomeSeguro(info.name, 'file_' + msg.id)}`;
-        if (legenda.startsWith('🔒 ')) continue; // arquivo cifrado enviado pela unidade: só o índice sabe o nome
+        if (legenda.startsWith('🔒 ')) {continue;} // arquivo cifrado enviado pela unidade: só o índice sabe o nome
         if (legenda.startsWith('📁 ')) {
           // enviado pela unidade (talvez em outro PC): espera o índice de lá; depois recupera no caminho original
-          if (/\(parte \d+(\/\d+)?\)$/.test(legenda)) continue;
+          if (/\(parte \d+(\/\d+)?\)$/.test(legenda)) {continue;}
           if (Date.now() - msg.date * 1000 < ESPERA_LEGENDA) { menorAdiado = Math.min(menorAdiado, msg.id); continue; }
           const orig = norm(legenda.slice(2).trim());
           const rel = orig.split('/').slice(2).join('/');
-          if (rel) destino = `${e.path}/${rel.split('/').map((s) => nomeSeguro(s)).join('/')}`;
+          if (rel) {destino = `${e.path}/${rel.split('/').map((s) => nomeSeguro(s)).join('/')}`;}
         }
         const dir = parentOf(destino);
         const dn = this.index.get(dir);
-        if (dn && dn.type !== 'dir') continue;
+        if (dn && dn.type !== 'dir') {continue;}
         this.index.mkdirp(dir, true);
         let p = destino;
-        if (this.index.get(p)) { const ext = path.posix.extname(p); const b = p.slice(0, p.length - ext.length); for (let i = 2; this.index.get(p); i++) p = `${b} (${i})${ext}`; }
+        if (this.index.get(p)) { const ext = path.posix.extname(p); const b = p.slice(0, p.length - ext.length); for (let i = 2; this.index.get(p); i++) {p = `${b} (${i})${ext}`;} }
         const mtime = (msg.date || 0) * 1000 || Date.now();
         const tombAt = this.index.meta.tombstones?.[keyOf(p)] || 0;
         if (tombAt >= mtime) { conhecidas.add(ck + ':' + msg.id); continue; }
         const parte = { msgId: msg.id, size: info.size, chat: e.ref, dono: true };
-        if (info.thumb) parte.thumb = info.thumb;
+        if (info.thumb) {parte.thumb = info.thumb;}
         this.index.putFile(p, { size: info.size, parts: [parte], mtime });
         conhecidas.add(ck + ':' + msg.id);
         novos++; total++;
       }
-      if (menorAdiado !== Infinity) maior = Math.max(e.lastId || 0, Math.min(maior, menorAdiado - 1));
+      if (menorAdiado !== Infinity) {maior = Math.max(e.lastId || 0, Math.min(maior, menorAdiado - 1));}
       if (maior !== e.lastId) { e.lastId = maior; this.index.changed(); }
-      if (novos) this.log(`Channel "${e.title}": ${novos} new file(s) in folder ${e.path}.`);
+      if (novos) {this.log(`Channel "${e.title}": ${novos} new file(s) in folder ${e.path}.`);}
     }
     return total;
   }
@@ -268,14 +268,14 @@ class Pastas {
   /** Arquivos apagados direto no canal (pelo celular) somem da pasta. */
   async verificarApagados() {
     for (const e of Object.values(this.mapa())) {
-      if (e.off) continue;
+      if (e.off) {continue;}
       const itens = [];
       const walk = (k) => {
         for (const ck of this.index.children.get(k) || []) {
           const n = this.index.nodes.get(ck);
-          if (!n) continue;
-          if (n.type === 'dir') walk(ck);
-          else for (const pt of n.parts || []) if (pt.chat && String(pt.chat.id) === String(e.ref.id)) itens.push({ n, id: pt.msgId });
+          if (!n) {continue;}
+          if (n.type === 'dir') {walk(ck);}
+          else {for (const pt of n.parts || []) {if (pt.chat && String(pt.chat.id) === String(e.ref.id)) {itens.push({ n, id: pt.msgId });}}}
         }
       };
       walk(keyOf(e.path));
@@ -283,14 +283,14 @@ class Pastas {
       for (let a = 0; a < itens.length; a += 100) {
         const lote = itens.slice(a, a + 100);
         const existe = await this.tg.mensagensExistem(e.ref, lote.map((x) => x.id));
-        lote.forEach((x, j) => { if (!existe[j]) sumiram.add(x.n.path); });
+        lote.forEach((x, j) => { if (!existe[j]) {sumiram.add(x.n.path);} });
       }
       for (const p of sumiram) {
-        if (!this.index.get(p)) continue;
+        if (!this.index.get(p)) {continue;}
         const restos = this.index.remove(p);
         await this.e.apagarOrfas(restos.filter((pt) => !(pt.chat && String(pt.chat.id) === String(e.ref.id))));
       }
-      if (sumiram.size) this.log(`Channel "${e.title}": ${sumiram.size} file(s) deleted on Telegram left the folder.`);
+      if (sumiram.size) {this.log(`Channel "${e.title}": ${sumiram.size} file(s) deleted on Telegram left the folder.`);}
     }
   }
 
@@ -302,8 +302,8 @@ class Pastas {
   esquecer(chave) {
     const m = this.mapa();
     const e = m[chave];
-    if (!e) throw new Error('Folder not found.');
-    if (this.index.get(e.path)) this.index.remove(e.path);
+    if (!e) {throw new Error('Folder not found.');}
+    if (this.index.get(e.path)) {this.index.remove(e.path);}
     delete m[chave];
     this.index.changed();
     this.log(`Folder "${e.title}" removed from the folder list by hand.`);
@@ -312,10 +312,10 @@ class Pastas {
 
   reativar(chave) {
     const e = this.mapa()[chave];
-    if (!e) throw new Error('Folder not found.');
-    if (e.apagado) throw new Error('That channel was deleted on Telegram.');
-    let p = e.path;
-    if (this.index.get(p) && this.entrada(p) !== e) throw new Error(`Another folder ${p} already exists. Rename it first.`);
+    if (!e) {throw new Error('Folder not found.');}
+    if (e.apagado) {throw new Error('That channel was deleted on Telegram.');}
+    const p = e.path;
+    if (this.index.get(p) && this.entrada(p) !== e) {throw new Error(`Another folder ${p} already exists. Rename it first.`);}
     e.off = false; e.lastId = 0; e.at = Date.now();
     this.index.clearTombstonesPrefix(p);
     this.index.mkdirp(p, true);
@@ -326,7 +326,7 @@ class Pastas {
   lista() {
     return Object.entries(this.mapa()).map(([k, e]) => {
       let arquivos = 0;
-      if (!e.off) for (const n of this.index.nodes.values()) if (n.type === 'file' && keyOf(n.path).startsWith(k + '/')) arquivos++;
+      if (!e.off) {for (const n of this.index.nodes.values()) {if (n.type === 'file' && keyOf(n.path).startsWith(k + '/')) {arquivos++;}}}
       return { chave: k, path: e.path, title: e.title, off: !!e.off, apagado: !!e.apagado, arquivos };
     }).sort((a, b) => a.path.localeCompare(b.path, 'pt-BR'));
   }

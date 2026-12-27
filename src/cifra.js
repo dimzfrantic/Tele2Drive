@@ -23,7 +23,7 @@ function criarCofre(senha) {
 }
 
 function embrulhar(chave, senha) {
-  if (!senha || String(senha).length < 6) throw new Error('The password must be at least 6 characters.');
+  if (!senha || String(senha).length < 6) {throw new Error('The password must be at least 6 characters.');}
   const sal = crypto.randomBytes(16), iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', derivar(senha, sal), iv);
   const emb = Buffer.concat([c.update(chave), c.final()]);
@@ -50,7 +50,7 @@ function aplicarCTR(chave, ivB64, offset, buf) {
   const iv = Buffer.from(ivB64, 'base64');
   const d = crypto.createDecipheriv('aes-256-ctr', chave, contador(iv, offset));
   const pular = offset % 16;
-  if (pular) d.update(Buffer.alloc(pular));
+  if (pular) {d.update(Buffer.alloc(pular));}
   return d.update(buf);
 }
 

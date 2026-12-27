@@ -34,7 +34,7 @@ function putRequest(port, token, name, total) {
 }
 
 async function esperar(cond, ms = 3000) {
-  for (let t = 0; t < ms; t += 25) { if (cond()) return true; await sleep(25); }
+  for (let t = 0; t < ms; t += 25) { if (cond()) {return true;} await sleep(25); }
   return cond();
 }
 
@@ -151,7 +151,7 @@ async function esperar(cond, ms = 3000) {
   [...server.active.values()][0].cancelar();
   assert.ok(await esperar(() => server.active.size === 0), 'cancelled upload leaves the list');
   r4.destroy();
-  let retryStatus = 0;
+  let retryStatus;
   {
     const rr = putRequest(port, token, 'retry.bin', 1024);
     rr.on('error', () => {});

@@ -13,7 +13,7 @@ const atualizacao = require('./src/atualizacao');
 // to the personal build without sharing settings, login or index. This must run BEFORE the
 // single-instance lock, because that lock is keyed on the userData path.
 const VARIANTE = require('./package.json').variant;
-if (VARIANTE === 'public') app.setPath('userData', app.getPath('userData') + '-public');
+if (VARIANTE === 'public') {app.setPath('userData', app.getPath('userData') + '-public');}
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
@@ -39,20 +39,20 @@ const arqRegistro = path.join(dataDir, 'registro.log');
 function registrar(line) {
   try {
     const st = fs.statSync(arqRegistro);
-    if (st.size > 1024 * 1024) fs.renameSync(arqRegistro, arqRegistro + '.1');
+    if (st.size > 1024 * 1024) {fs.renameSync(arqRegistro, arqRegistro + '.1');}
   } catch {}
   try { fs.appendFileSync(arqRegistro, line + '\r\n'); } catch {}
 }
 
 function chaveLocal() {
   const p = path.join(dataDir, 'chave-local.bin');
-  try { const k = fs.readFileSync(p); if (k.length === 32) return k; } catch {}
+  try { const k = fs.readFileSync(p); if (k.length === 32) {return k;} } catch {}
   const k = crypto.randomBytes(32);
   fs.writeFileSync(p, k);
   return k;
 }
 function cifrarSegredo(v) {
-  if (safeStorage.isEncryptionAvailable()) return safeStorage.encryptString(v).toString('base64');
+  if (safeStorage.isEncryptionAvailable()) {return safeStorage.encryptString(v).toString('base64');}
   const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', chaveLocal(), iv);
   const d = Buffer.concat([c.update(v, 'utf8'), c.final()]);
   return 'l1:' + Buffer.concat([iv, c.getAuthTag(), d]).toString('base64');
@@ -69,8 +69,8 @@ function decifrarSegredo(enc) {
 
 function lerArquivoConfig() {
   for (const f of [configFile, configFile + '.bak']) {
-    try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); if (f !== configFile) registrar('config.json unreadable: using the backup copy'); return j; }
-    catch (e) { if (e.code !== 'ENOENT') registrar(`${path.basename(f)} unreadable: ${e.message}`); }
+    try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); if (f !== configFile) {registrar('config.json unreadable: using the backup copy');} return j; }
+    catch (e) { if (e.code !== 'ENOENT') {registrar(`${path.basename(f)} unreadable: ${e.message}`);} }
   }
   return {};
 }
@@ -84,7 +84,7 @@ function loadConfig() {
       try { cfg[k] = decifrarSegredo(raw[k + 'Enc']); registrar(`${k}: read (${cfg[k].length})`); }
       catch (e) { cfg[k] = ''; naoLidos[k] = raw[k + 'Enc']; registrar(`${k}: could NOT decrypt (kept in the file): ${e.message}`); }
       delete cfg[k + 'Enc'];
-    } else if (raw[k]) registrar(`${k}: in plain text (will be encrypted)`);
+    } else if (raw[k]) {registrar(`${k}: in plain text (will be encrypted)`);}
   }
   return cfg;
 }
@@ -92,7 +92,7 @@ function saveConfig(cfg) {
   const out = { ...cfg };
   for (const k of SECRET_KEYS) {
     if (out[k]) { out[k + 'Enc'] = cifrarSegredo(out[k]); delete naoLidos[k]; }
-    else if (naoLidos[k]) out[k + 'Enc'] = naoLidos[k]; // não apaga o que não consegui ler
+    else if (naoLidos[k]) {out[k + 'Enc'] = naoLidos[k];} // não apaga o que não consegui ler
     delete out[k];
   }
   const txt = JSON.stringify(out, null, 2);
@@ -108,7 +108,7 @@ let engine = null;
 let quitting = false;
 let config = {};
 
-function send(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
+function send(ch, data) { if (win && !win.isDestroyed()) {win.webContents.send(ch, data);} }
 
 function createWindow() {
   win = new BrowserWindow({
@@ -121,7 +121,7 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) {shell.openExternal(url);} return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   if (process.env.TELEDISCO_SHOT && !app.isPackaged) { // dev only: save a screenshot and exit
     win.webContents.on('did-finish-load', () => setTimeout(async () => {
@@ -136,7 +136,7 @@ function createWindow() {
     }, 2500));
   }
   win.on('close', (e) => {
-    if (quitting) return;
+    if (quitting) {return;}
     e.preventDefault();
     win.hide();
     if (!config.trayHintShown && tray) {
@@ -147,7 +147,7 @@ function createWindow() {
 }
 
 function updateTray(state) {
-  if (!tray) return;
+  if (!tray) {return;}
   const m = state && state.mounted;
   tray.setToolTip(m ? `Tele2Drive — drive ${m.letter}: mounted` : 'Tele2Drive');
   tray.setContextMenu(Menu.buildFromTemplate([
@@ -162,9 +162,9 @@ function updateTray(state) {
 // ---------- WinFsp (vem junto no app): sem ele a unidade fica limitada a arquivos de 50 MB ----------
 let instalandoWinfsp = null;
 function instalarWinfsp() {
-  if (winfspInstalled()) return Promise.resolve(true);
-  if (!fs.existsSync(winfspMsi)) return Promise.resolve(false);
-  if (instalandoWinfsp) return instalandoWinfsp;
+  if (winfspInstalled()) {return Promise.resolve(true);}
+  if (!fs.existsSync(winfspMsi)) {return Promise.resolve(false);}
+  if (instalandoWinfsp) {return instalandoWinfsp;}
   engine.log('Installing WinFsp (drive component). Confirm the Windows prompt...');
   instalandoWinfsp = new Promise((resolve) => {
     const p = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'msiexec.exe'), ['/i', winfspMsi, '/passive', '/norestart'], { windowsHide: false });
@@ -181,7 +181,7 @@ function instalarWinfsp() {
 }
 
 async function doMount(letter) {
-  if (engine.mounter.letter) return engine.state();
+  if (engine.mounter.letter) {return engine.state();}
   // primeira montagem sem WinFsp: instala sozinho (uma vez; depois só pelo botão)
   if (!winfspInstalled() && !config.winfspPerguntado) {
     config.winfspPerguntado = true; saveConfig(config);
@@ -195,7 +195,7 @@ async function quitApp() {
   const busy = engine && engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo');
   if (busy) {
     const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: 'Files are being sent to Telegram right now. If you quit, those copies are interrupted and Windows will warn that they did not finish: just copy them again later.' });
-    if (r.response === 0) return;
+    if (r.response === 0) {return;}
   }
   quitting = true;
   try { await engine.shutdown(); } catch {}
@@ -212,7 +212,7 @@ app.whenReady().then(async () => {
     onState: (s) => { send('estado', s); updateTray(s); },
   });
   // depois de qualquer login (QR, telefone ou reconexão) monta a unidade sozinho
-  engine.onLoggedIn = () => { if (config.autoMount !== false) doMount().then(() => engine.refreshLetters()).catch(() => {}); };
+  engine.onLoggedIn = () => { if (config.autoMount !== false) {doMount().then(() => engine.refreshLetters()).catch(() => {});} };
   createWindow();
   tray = new Tray(nativeImage.createFromPath(iconPath));
   tray.on('click', () => { win.show(); win.focus(); });
@@ -232,7 +232,7 @@ app.on('before-quit', (e) => { if (!quitting) { e.preventDefault(); quitApp(); }
 // ---------- IPC (só invoke; o renderer não tem Node) ----------
 const wrap = (fn) => async (_e, ...args) => {
   try { return { ok: true, data: await fn(...args) }; }
-  catch (e) { const m = traduz(e); if (engine) engine.log('Error:', m); return { ok: false, error: m }; }
+  catch (e) { const m = traduz(e); if (engine) {engine.log('Error:', m);} return { ok: false, error: m }; }
 };
 function traduz(e) {
   const m = e.errorMessage || e.message || String(e);
@@ -245,7 +245,7 @@ function traduz(e) {
     FLOOD_WAIT: 'Too many attempts. Wait a few minutes.',
     PHONE_NUMBER_BANNED: 'This number is banned by Telegram.',
   };
-  for (const k of Object.keys(map)) if (m.includes(k)) return map[k];
+  for (const k of Object.keys(map)) {if (m.includes(k)) {return map[k];}}
   return m;
 }
 
@@ -262,12 +262,12 @@ ipcMain.handle('montar', wrap((letter) => doMount(letter)));
 ipcMain.handle('desmontar', wrap(() => engine.unmount()));
 ipcMain.handle('instalarWinfsp', wrap(async () => {
   const ok = await instalarWinfsp();
-  if (!ok) throw new Error('WinFsp was not installed. Try again and click "Yes" when Windows asks for permission.');
+  if (!ok) {throw new Error('WinFsp was not installed. Try again and click "Yes" when Windows asks for permission.');}
   // estava no modo limitado: remonta no modo completo
   if (engine.mounter.letter && engine.mounter.mode !== 'rclone') { const L = engine.mounter.letter; await engine.unmount(); await doMount(L); }
   return true;
 }));
-ipcMain.handle('abrirUnidade', wrap(() => { if (engine.mounter.letter) shell.openPath(`${engine.mounter.letter}:\\`); }));
+ipcMain.handle('abrirUnidade', wrap(() => { if (engine.mounter.letter) {shell.openPath(`${engine.mounter.letter}:\\`);} }));
 ipcMain.handle('letras', wrap(() => engine.refreshLetters()));
 ipcMain.handle('backup', wrap(() => engine.backupNow()));
 ipcMain.handle('conversas', wrap(() => engine.listarConversas()));
@@ -294,15 +294,15 @@ ipcMain.handle('opcoes', wrap(() => ({
   portable: !!portableDir,
 })));
 ipcMain.handle('salvarOpcoes', wrap(async (o) => {
-  if ('autoMount' in o) config.autoMount = !!o.autoMount;
-  if ('cacheSizeGB' in o) engine.setCacheSize(o.cacheSizeGB);
-  if ('miniaturas' in o) engine.setMiniaturas(o.miniaturas);
-  if ('autoStart' in o) app.setLoginItemSettings({ openAtLogin: !!o.autoStart, ...LOGIN_ITEM });
+  if ('autoMount' in o) {config.autoMount = !!o.autoMount;}
+  if ('cacheSizeGB' in o) {engine.setCacheSize(o.cacheSizeGB);}
+  if ('miniaturas' in o) {engine.setMiniaturas(o.miniaturas);}
+  if ('autoStart' in o) {app.setLoginItemSettings({ openAtLogin: !!o.autoStart, ...LOGIN_ITEM });}
   saveConfig(config);
   const remontar = engine.setOpcoesCache({ modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache });
   if (remontar) {
     const ocupado = engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando');
-    if (ocupado) return { remontar: 'depois' };
+    if (ocupado) {return { remontar: 'depois' };}
     const L = engine.mounter.letter;
     await engine.unmount();
     await doMount(L);
@@ -312,9 +312,9 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
 }));
 ipcMain.handle('escolherPastaCache', wrap(async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Tele2Drive cache folder', properties: ['openDirectory', 'createDirectory'], defaultPath: engine._pastaCache() });
-  if (r.canceled || !r.filePaths[0]) return null;
+  if (r.canceled || !r.filePaths[0]) {return null;}
   const p = r.filePaths[0];
-  if (engine.mounter.letter && p.toUpperCase().startsWith(engine.mounter.letter + ':')) throw new Error('The cache cannot live inside the Tele2Drive drive itself.');
+  if (engine.mounter.letter && p.toUpperCase().startsWith(engine.mounter.letter + ':')) {throw new Error('The cache cannot live inside the Tele2Drive drive itself.');}
   return path.join(p, 'Tele2Drive-cache');
 }));
 ipcMain.handle('cifraLigar', wrap((senha) => engine.ligarCifra(senha)));
@@ -335,7 +335,7 @@ ipcMain.handle('verificarAtualizacao', wrap(async (forcar) => {
       registrar(`update check failed: ${e.message}`);
       config.atualizacao = { ...(config.atualizacao || {}), checadoEm: Date.now() };
       saveConfig(config);
-      if (forcar) throw e;
+      if (forcar) {throw e;}
     }
     saveConfig(config);
   }
@@ -348,7 +348,7 @@ ipcMain.handle('verificarAtualizacao', wrap(async (forcar) => {
 }));
 
 ipcMain.handle('ignorarAtualizacao', wrap(async (versao) => {
-  if (!atualizacao.parseVersao(versao)) throw new Error('Unknown version.');
+  if (!atualizacao.parseVersao(versao)) {throw new Error('Unknown version.');}
   config.atualizacaoIgnorada = String(versao);
   saveConfig(config);
   return true;
@@ -357,7 +357,7 @@ ipcMain.handle('ignorarAtualizacao', wrap(async (versao) => {
 ipcMain.handle('abrirAtualizacao', wrap(async () => {
   const url = (config.atualizacao && config.atualizacao.url) || '';
   // never open anything but this project's own release pages
-  if (!url.startsWith(`https://github.com/${atualizacao.REPO}/releases/`)) throw new Error('No release page to open yet.');
+  if (!url.startsWith(`https://github.com/${atualizacao.REPO}/releases/`)) {throw new Error('No release page to open yet.');}
   await shell.openExternal(url);
   return true;
 }));

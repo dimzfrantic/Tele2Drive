@@ -2,7 +2,6 @@
 // Servidor WebDAV local (127.0.0.1) que expõe o índice + Telegram como sistema de arquivos.
 // O rclone (com WinFsp) monta este servidor como letra de unidade no Windows.
 const http = require('http');
-const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { norm, parentOf, baseOf, tagParte: tagMsg } = require('./index-store');
@@ -25,10 +24,9 @@ class DriveServer {
    * @param {object} o
    * @param {import('./index-store').IndexStore} o.index
    * @param {object} o.storage  backend com uploadFile/readRange/deleteMessages
-   * @param {string} [o.tmpDir] (não usado: o envio é direto, sem arquivo temporário)
    * @param {string} [o.token]  token Bearer exigido (rclone envia)
    */
-  constructor({ index, storage, tmpDir, token, log, onActivity, ganchos }) {
+  constructor({ index, storage, token, log, onActivity, ganchos }) {
     this.index = index;
     this.ganchos = ganchos || {}; // canalPara, aoCriarPasta, aoMover, antesDeApagar (pastas = canais)
     this.storage = storage;
@@ -67,8 +65,8 @@ class DriveServer {
     }
     const map = { ENOENT: 404, EEXIST: 412, EISDIR: 405, ENOTDIR: 409, EPERM: 403, EACCES: 403, EINVAL: 400 };
     const code = map[e.code] || 500;
-    if (code === 500) this.log('Error:', e.stack || e.message);
-    if (res.destroyed || res.writableEnded) return;
+    if (code === 500) {this.log('Error:', e.stack || e.message);}
+    if (res.destroyed || res.writableEnded) {return;}
     if (!res.headersSent) { res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8' }); }
     res.end(String(e.message || e));
   }
@@ -147,7 +145,7 @@ class DriveServer {
     xml += this._propXml(node);
     if (depth > 0 && node.type === 'dir') {
       const filhos = this.index.list(p);
-      for (const c of filhos) xml += this._propXml(c);
+      for (const c of filhos) {xml += this._propXml(c);}
       if (this.ganchos.aoListar) { try { this.ganchos.aoListar(filhos.filter((c) => c.type === 'file')); } catch {} }
     }
     xml += '</D:multistatus>';
@@ -181,7 +179,7 @@ class DriveServer {
       const m = /bytes=(\d*)-(\d*)/.exec(range);
       if (m) {
         if (m[1] === '') { start = Math.max(size - Number(m[2]), 0); }
-        else { start = Number(m[1]); if (m[2] !== '') end = Math.min(Number(m[2]), size - 1); }
+        else { start = Number(m[1]); if (m[2] !== '') {end = Math.min(Number(m[2]), size - 1);} }
         if (start >= size || start > end) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
         status = 206;
       }
@@ -198,9 +196,9 @@ class DriveServer {
       'Last-Modified': new Date(node.mtime).toUTCString(),
       ETag: `"${(node.parts || []).map(tagParte).join('-')}-${size}"`,
     };
-    if (status === 206) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+    if (status === 206) {headers['Content-Range'] = `bytes ${start}-${end}/${size}`;}
     res.writeHead(status, headers);
-    if (req.method === 'HEAD' || size === 0) return res.end();
+    if (req.method === 'HEAD' || size === 0) {return res.end();}
 
     const t = this._track('baixando', baseOf(node.path), end - start + 1);
     let aborted = false;
@@ -213,13 +211,13 @@ class DriveServer {
           const s = Math.max(start, partStart) - partStart;
           const e = Math.min(end, partEnd) - partStart;
           for await (const buf of this.storage.readRange(part, s, e)) {
-            if (aborted) break;
+            if (aborted) {break;}
             t.done += buf.length;
             if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); }
-            if (!res.write(buf)) await new Promise((r) => { const ok = () => { res.off('drain', ok); res.off('close', ok); r(); }; res.on('drain', ok); res.on('close', ok); });
+            if (!res.write(buf)) {await new Promise((r) => { const ok = () => { res.off('drain', ok); res.off('close', ok); r(); }; res.on('drain', ok); res.on('close', ok); });}
           }
         }
-        if (aborted) break;
+        if (aborted) {break;}
         partStart += part.size;
       }
       res.end();
@@ -230,7 +228,7 @@ class DriveServer {
           const manter = this.ganchos.antesDeApagar ? this.ganchos.antesDeApagar(node.path) : false;
           const removed = this.index.remove(node.path);
           this.log(`Removed missing file from index (deleted on Telegram): ${node.path}`);
-          if (!manter && removed.length > 1) this._deleteOrphans(removed).catch(() => {});
+          if (!manter && removed.length > 1) {this._deleteOrphans(removed).catch(() => {});}
         } catch {}
       }
       res.destroy(e);
@@ -256,7 +254,7 @@ class DriveServer {
       // Some clients (rclone in direct mode) can send the file before the folder's MKCOL lands.
       // Create the missing parents instead of failing: a 409 here loses the whole upload.
       try { this.index.mkdirp(parentOf(p)); parent = this.index.get(parentOf(p)); } catch { parent = null; }
-      if (parent && parent.type === 'dir') this.log('Created missing folder for upload:', parentOf(p));
+      if (parent && parent.type === 'dir') {this.log('Created missing folder for upload:', parentOf(p));}
     }
     if (!parent || parent.type !== 'dir') { await this._readBody(req); res.writeHead(409); return res.end('Parent folder does not exist'); }
     const existing = this.index.get(p);
@@ -277,9 +275,9 @@ class DriveServer {
     // Cancel from the Transfers card in the app: stop sending, drop the parts already finalized and
     // close the request so the copy client (rclone/Windows) fails right away instead of waiting.
     t.cancelar = () => {
-      if (cancelado) return;
+      if (cancelado) {return;}
       cancelado = true; canceladoUsuario = true; fim = true;
-      if (envio) envio.cancelar();
+      if (envio) {envio.cancelar();}
       try { req.destroy(); } catch { /* already closed */ }
     };
     try {
@@ -298,40 +296,40 @@ class DriveServer {
         const r = await envio.concluir(caption);
         enviadoAntes += r.size;
         const x = ref ? { msgId: r.msgId, size: r.size, chat: ref, dono: true } : { msgId: r.msgId, size: r.size };
-        if (r.cx) x.cx = r.cx;
+        if (r.cx) {x.cx = r.cx;}
         parts.push(x);
         envio = null;
       };
       req.on('aborted', () => { fim = true; });
       // Some resets fire 'close' without 'aborted'; req.complete tells a fully received body apart.
-      req.on('close', () => { if (!req.complete) fim = true; });
+      req.on('close', () => { if (!req.complete) {fim = true;} });
       for await (let chunk of req) {
-        if (fim) break;
+        if (fim) {break;}
         while (chunk.length) {
-          if (!envio) abrir();
+          if (!envio) {abrir();}
           const take = Math.min(chunk.length, PART_SIZE - noEnvio);
           await envio.escrever(chunk.subarray(0, take));
           noEnvio += take;
           chunk = chunk.subarray(take);
-          if (noEnvio >= PART_SIZE) await fechar();
+          if (noEnvio >= PART_SIZE) {await fechar();}
         }
       }
       if (fim || req.aborted) { const e = new Error('Upload cancelled'); e.cancelado = true; throw e; }
-      if (envio && noEnvio > 0) await fechar();
+      if (envio && noEnvio > 0) {await fechar();}
       const recebido = parts.reduce((a, x) => a + x.size, 0);
-      if (total !== null && recebido !== total) throw new Error(`Incomplete upload (${recebido} of ${total} bytes)`);
+      if (total !== null && recebido !== total) {throw new Error(`Incomplete upload (${recebido} of ${total} bytes)`);}
     } catch (e) {
-      if (cancelado || fim) e.cancelado = true;
-      if (envio) envio.cancelar();
+      if (cancelado || fim) {e.cancelado = true;}
+      if (envio) {envio.cancelar();}
       // desfaz o que já subiu
-      if (parts.length) this.storage.deleteMessages(parts.map((x) => x.msgId), ref).catch(() => {});
+      if (parts.length) {this.storage.deleteMessages(parts.map((x) => x.msgId), ref).catch(() => {});}
       this._untrack(t);
       if (canceladoUsuario) {
         const agora = Date.now();
-        for (const [k, v] of this.cancelados) if (v <= agora) this.cancelados.delete(k);
+        for (const [k, v] of this.cancelados) {if (v <= agora) {this.cancelados.delete(k);}}
         this.cancelados.set(p, agora + this.carenciaCancelado);
       }
-      if (e.cancelado) this.log('Upload cancelled:', p);
+      if (e.cancelado) {this.log('Upload cancelled:', p);}
       throw e;
     }
     this._untrack(t);
@@ -351,16 +349,16 @@ class DriveServer {
    * se alguém ainda está lendo a versão antiga (ou dois envios do mesmo arquivo se cruzaram), nada quebra.
    */
   async _deleteOrphans(parts, carencia) {
-    if (!parts || !parts.length) return;
-    if (carencia) { const t = setTimeout(() => this._deleteOrphans(parts).catch(() => {}), carencia); if (t.unref) t.unref(); return; }
+    if (!parts || !parts.length) {return;}
+    if (carencia) { const t = setTimeout(() => this._deleteOrphans(parts).catch(() => {}), carencia); if (t.unref) {t.unref();} return; }
     const used = this.index.usedTags();
     // apaga só mensagens dos canais do TeleDisco (principal e pastas); conversas importadas nunca são apagadas
     const grupos = new Map();
     for (const x of parts) {
-      if (x.chat && !x.dono) continue;
-      if (used.has(tagMsg(x))) continue;
+      if (x.chat && !x.dono) {continue;}
+      if (used.has(tagMsg(x))) {continue;}
       const k = x.chat ? JSON.stringify(x.chat) : '';
-      if (!grupos.has(k)) grupos.set(k, new Set());
+      if (!grupos.has(k)) {grupos.set(k, new Set());}
       grupos.get(k).add(x.msgId);
     }
     for (const [k, ids] of grupos) {
@@ -371,7 +369,7 @@ class DriveServer {
   async _delete(req, res, p) {
     const manter = this.ganchos.antesDeApagar ? this.ganchos.antesDeApagar(p) : false;
     const removed = this.index.remove(p);
-    if (!manter) await this._deleteOrphans(removed);
+    if (!manter) {await this._deleteOrphans(removed);}
     res.writeHead(204);
     res.end();
   }
@@ -382,7 +380,7 @@ class DriveServer {
     const parent = this.index.get(parentOf(p));
     if (!parent) { res.writeHead(409); return res.end(); }
     this.index.mkdir(p);
-    if (this.ganchos.aoCriarPasta) this.ganchos.aoCriarPasta(p);
+    if (this.ganchos.aoCriarPasta) {this.ganchos.aoCriarPasta(p);}
     res.writeHead(201);
     res.end();
   }
@@ -396,7 +394,7 @@ class DriveServer {
     const existed = !!this.index.get(dest);
     const removed = req.method === 'MOVE' ? this.index.move(p, dest, overwrite) : this.index.copy(p, dest, overwrite);
     await this._deleteOrphans(removed);
-    if (this.ganchos.aoMover) this.ganchos.aoMover(p, dest, req.method === 'COPY');
+    if (this.ganchos.aoMover) {this.ganchos.aoMover(p, dest, req.method === 'COPY');}
     res.writeHead(existed ? 204 : 201);
     res.end();
   }
@@ -407,7 +405,7 @@ class DriveServer {
     if (!this.index.get(p)) {
       // Windows cria arquivo vazio com LOCK antes do PUT
       const parent = this.index.get(parentOf(p));
-      if (parent && parent.type === 'dir') this.index.putFile(p, { size: 0, parts: [] });
+      if (parent && parent.type === 'dir') {this.index.putFile(p, { size: 0, parts: [] });}
     }
     res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8', 'Lock-Token': `<${token}>` });
     res.end(`<?xml version="1.0" encoding="utf-8"?><D:prop xmlns:D="DAV:"><D:lockdiscovery><D:activelock><D:locktype><D:write/></D:locktype><D:lockscope><D:exclusive/></D:lockscope><D:depth>0</D:depth><D:timeout>Second-3600</D:timeout><D:locktoken><D:href>${token}</D:href></D:locktoken></D:activelock></D:lockdiscovery></D:prop>`);

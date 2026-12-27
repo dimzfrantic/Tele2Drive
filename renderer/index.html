@@ -20,6 +20,19 @@
     <button class="nav" data-tela="registro">Log</button>
   </nav>
   <div class="usuario" id="usuario"></div>
+  <!-- New: getting started / demo panel -->
+  <div class="demo-panel" id="demoPanel" oculto>
+    <h2>🚀 Quick Start</h2>
+    <ol class="passos">
+      <li>Sign in with your Telegram account (QR code or phone number)</li>
+      <li>Choose a drive letter (default: T:)</li>
+      <li>Click "Mount drive" to connect Telegram as a network drive</li>
+      <li>Files you send to your private "Tele2Drive" channel appear here automatically</li>
+      <li>Create folders, upload, organize — everything syncs to Telegram</li>
+    </ol>
+    <p class="dica">Need help? Click the info icons (<span class="sec">ℹ</span>) in each section for details.</p>
+    <button class="sec" id="demoClose">Got it!</button>
+  </div>
 </header>
 
 <main>
@@ -101,6 +114,7 @@
         <button class="sec oculto" id="btAbrir">Open in Explorer</button>
         <button class="sec oculto" id="btDesmontar">Unmount</button>
       </div>
+      <div class="dica-pequena" id="dicaMontar">Click "Mount drive" to connect Telegram as a network drive (T:). First you need to sign in.</div>
     </div>
 
     <div class="grade">
