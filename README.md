@@ -5,13 +5,14 @@
 <h1 align="center">Tele2Drive</h1>
 
 <p align="center">
-  <b>Turn Telegram into an unlimited drive on Windows.</b><br>
-  A drive letter in File Explorer (e.g. <code>T:</code>) with everything stored in a private channel of your own Telegram account.
+  <b>Turn Telegram into an unlimited drive on Windows and Linux.</b><br>
+  A drive letter in File Explorer (e.g. <code>T:</code>) or a local FUSE folder on Linux (e.g. <code>~/Tele2Drive</code>), with everything stored in a private channel of your own Telegram account.
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/version-0.11.1%20beta-2AABEE?style=for-the-badge" alt="Version 0.11.1 beta">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2B2B2B?style=for-the-badge&logo=windows" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/Linux-FUSE%20%28beta%29-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Linux FUSE beta">
   <img src="https://img.shields.io/badge/UI-English-3DFF9A?style=for-the-badge" alt="English UI">
 </p>
 
@@ -30,10 +31,10 @@
 
 ## What it is
 
-Tele2Drive mounts Telegram as a **disk drive** on Windows. After signing in, a drive letter
-appears in File Explorer, just like a USB stick: you copy, open, rename and delete files normally.
-Behind the scenes each file becomes a message in a private channel named **Tele2Drive**, created
-automatically in your own account.
+Tele2Drive mounts Telegram as a **disk drive** on Windows and as a **FUSE folder** on Linux. After
+signing in, a drive letter (Windows) or folder such as `~/Tele2Drive` (Linux) appears, just like a
+USB stick: you copy, open, rename and delete files normally. Behind the scenes each file becomes a
+message in a private channel named **Tele2Drive**, created automatically in your own account.
 
 Telegram does not limit how much you store in total, only the size of a single file (2 GB).
 Tele2Drive splits larger files into parts automatically, so from your side it is **unlimited
@@ -50,8 +51,7 @@ Both builds ship **without a Telegram app key**: on first run you paste your own
 from [my.telegram.org](https://my.telegram.org) (*API development tools*) — see
 [Telegram app key](#telegram-app-key-api_id--api_hash) below.
 
-Requirements: Windows 10 or 11 (64-bit) and a Telegram account. If Windows shows "Windows protected
-your PC", click **More info › Run anyway** (the program has no paid code-signing certificate).
+Requirements: Windows 10 or 11 (64-bit) or Linux (x64/arm64 with `fuse3` and `rclone`), and a Telegram account. If Windows shows "Windows protected your PC", click **More info › Run anyway** (the program has no paid code-signing certificate). On Linux, see [Linux (beta)](#linux-beta) below to build `AppImage`, `deb`, or `tar.gz` packages from source.
 
 ## Features
 
@@ -87,7 +87,8 @@ your PC", click **More info › Run anyway** (the program has no paid code-signi
 ## How it works
 
 ```
-Windows Explorer ──► T: (WinFsp + rclone; direct upload, no disk cache)
+Windows: Explorer ──► T: (WinFsp + rclone; direct upload, no disk cache)
+Linux:   Files    ──► ~/Tele2Drive (FUSE / fusermount3 + rclone)
                           │ WebDAV on 127.0.0.1 (random port + token)
                           ▼
                  built-in server (src/webdav.js)
@@ -178,25 +179,29 @@ Windows mode, limited to 50 MB per file.
 
 Requires **Node.js 20+** on Windows or Linux.
 
-### Linux (experimental / beta)
+### Linux (beta)
 
-Requirements: **Node.js 20+**, **FUSE** (`fuse3` / `fusermount3`), and **rclone** (either installed via your package manager or bundled into `vendor/rclone`).
+Requirements: **Node.js 20+**, **FUSE** (`fuse3` / `fusermount3`), and **rclone** (installed via your package manager or bundled into `vendor/rclone` via `npm run fetch:rclone:linux`).
 
 ```bash
-git clone https://github.com/dimzfrantic/Tele2Drive.git
+git clone -b feat/linux-support https://github.com/Navaneeth-hacker/Tele2Drive.git
 cd Tele2Drive
 npm install
-npm run fetch:rclone:linux   # optional: downloads & SHA-256 verifies vendor/rclone
-npm test                     # runs all suites including a real FUSE mount test
+npm run fetch:rclone:linux   # optional: downloads & SHA-256 verifies vendor/rclone (amd64/arm64)
+npm test                     # runs all 10 suites including a real FUSE mount test
+npm run test:ui              # runs Electron UI verification checks
 npm start                    # run in development mode
 npm run dist:linux:public    # build AppImage, deb, and tar.gz into dist-public/
+npm run dist:linux:personal  # build personal packages (with embedded app key) into dist/
 ```
 
-Notes on Linux:
-- The default mount folder is `~/Tele2Drive` (configurable via the **Folder** button).
-- The WebDAV bearer token is passed to `rclone` via a `0600` config file (and `RCLONE_RC_PASS` env var in cache mode), never on the command line.
-- Autostart uses an XDG `.desktop` entry in `~/.config/autostart/`.
-- Windows-only Explorer thumbnail preloading (`Miniaturas`) is automatically disabled on Linux.
+Linux details:
+- **Mount folder:** defaults to `~/Tele2Drive` and can be changed via the **Folder** button. Non-empty target folders are refused so existing files are never hidden.
+- **Mount detection & unmount:** checks `/proc/mounts` (handles spaces via octal unescaping) without blocking on FUSE, and unmounts cleanly via `SIGTERM` with `fusermount3`/`fusermount` fallback.
+- **Security hardening:** passes the WebDAV bearer token to `rclone` via an ephemeral `0600` config file (deleted on unmount/failure) and `RCLONE_RC_PASS` via environment variable — never on the command line. Data directory uses `0700`; `config.json`, `config.json.bak`, and `chave-local.bin` use `0600`.
+- **Desktop integration:** uses `assets/icon.png`, disables Vulkan on Linux startup to prevent Wayland black-window issues, uses native Electron notifications, and manages XDG `.desktop` autostart in `~/.config/autostart/` (with `APPIMAGE` support and separate entries for public vs personal builds).
+- **Thumbnails:** Windows-only Explorer/PowerShell thumbnail preloading (`Miniaturas`) is automatically disabled on Linux.
+- **Packaging:** Linux `AppImage`, `deb` (`Depends: fuse3 | fuse`), and `tar.gz` targets bundle only `vendor/rclone` and `vendor/LICENSE-rclone.txt`.
 
 ### Windows
 
@@ -247,13 +252,14 @@ Build notes, the differences against upstream and the known limitations are in
 | `src/telegram.js` | Telegram connection (GramJS), chunked upload/download, preview cache |
 | `src/webdav.js` | local WebDAV server the drive talks to |
 | `src/index-store.js` | index of folders and files |
-| `src/mount.js` | mounting with rclone + WinFsp (or `net use`) |
+| `src/mount.js` | mounting with rclone + WinFsp / `net use` (Windows) or rclone + FUSE (Linux) |
+| `src/autostart.js` | XDG `.desktop` autostart helper on Linux |
 | `src/sync.js`, `src/pastas.js` | conversation sync and folders = private channels |
-| `src/previas.js`, `src/miniaturas.js` | load cache and icon/thumbnail pre-loader |
+| `src/previas.js`, `src/miniaturas.js` | load cache and icon/thumbnail pre-loader (Windows only) |
 | `src/cifra.js` | optional file encryption (password key vault, AES-256) |
 | `src/chave-api.js` | reads/writes the embedded Telegram app key |
-| `test/` | automated tests (`npm test`) |
-| `build/` | icon generator, installer script (WinFsp), key writer, verification helpers |
+| `test/` | automated tests (`npm test`, including `test-linux.js` and real FUSE/WinFsp `test-drive.js`) |
+| `build/` | icon generator, installer script (WinFsp), Linux `rclone` fetcher, key writer, verification helpers |
 
 Important code rule: never use `fs.*Sync` on drive letters inside the main process. It serves the
 drive's files itself, and a synchronous call freezes everything. Use `fs.promises`.
@@ -262,8 +268,7 @@ drive's files itself, and a synchronous call freezes everything. Use `fs.promise
 
 - **Everyone uses their own account.** Channel, index and session stay on the machine and account
   of whoever is using it.
-- **Session encrypted by Windows** (DPAPI, through Electron's `safeStorage`), with a backup copy of
-  the config file. Lost the PC? End the session on your phone under Settings › Devices.
+- **Session encrypted by the OS** (DPAPI on Windows / keyring via Electron's `safeStorage` on Linux, with AES-256-GCM fallback using a `0600` local key if unavailable), with a backup copy of the config file. Lost the PC? End the session on your phone under Settings › Devices.
 - **Optional file encryption** with your own password: not even Telegram can open the contents.
 - **The program never asks for your account password**, only the Telegram code or the two-step
   password if you have one.
