@@ -37,8 +37,9 @@ class DriveServer {
    * @param {string} [o.token]  token Bearer exigido (rclone envia)
    * @param {number} [o.partSize] tamanho máximo de cada parte (padrão PART_SIZE; usado nos testes)
    */
-  constructor({ index, storage, tmpDir, token, log, onActivity, ganchos, partSize }) {
+  constructor({ index, storage, tmpDir, token, log, onActivity, ganchos, partSize, onEscritaFalhou }) {
     this.index = index;
+    this.onEscritaFalhou = onEscritaFalhou || null;
     this.ganchos = ganchos || {}; // canalPara, aoCriarPasta, aoMover, antesDeApagar (pastas = canais)
     this.storage = storage;
     this.token = token || null;
@@ -162,7 +163,14 @@ class DriveServer {
   }
 
   _readBody(req) {
-    return new Promise((resolve) => { const ch = []; req.on('data', (c) => ch.push(c)); req.on('end', () => resolve(Buffer.concat(ch).toString('utf8'))); });
+    return new Promise((resolve, reject) => {
+      const ch = [];
+      req.on('data', (c) => ch.push(c));
+      req.on('end', () => resolve(Buffer.concat(ch).toString('utf8')));
+      // without these two the promise hung forever on a dropped connection, stalling the upload slot
+      req.on('aborted', () => { const e = new Error('Upload cancelled'); e.cancelado = true; reject(e); });
+      req.on('error', (e) => reject(e));
+    });
   }
 
   _propXml(node) {
@@ -460,6 +468,7 @@ class DriveServer {
         const onde = parts.length ? ` (after part ${parts.length}${nPartes ? '/' + nPartes : ''})` : '';
         this.log(`Upload failed: ${p}${onde}: ${e.message}`);
         this._registrarFalha(p, total, enviadoAntes, e.message);
+        if (this.onEscritaFalhou) { try { this.onEscritaFalhou(p); } catch {} }
       }
       throw e;
     }

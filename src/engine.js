@@ -84,6 +84,17 @@ class Engine {
 
   _emit() { clearTimeout(this._emitT); this._emitT = setTimeout(() => this.onState(this.state()), 100); }
 
+  /** Failed PUTs are batched; after a quiet period — one log line and one visible notification. */
+  _falhaEscrita(p) {
+    (this._falhasEscrita = this._falhasEscrita || []).push(p);
+    clearTimeout(this._falhaT);
+    this._falhaT = setTimeout(() => {
+      const lista = this._falhasEscrita.splice(0);
+      this.log(`Upload failed: ${lista.length} file(s) did not upload (${lista.slice(0, 5).join(', ')}${lista.length > 5 ? ', …' : ''}) — copy them again.`);
+      if (this.onFalhaVisivel) { try { this.onFalhaVisivel(lista); } catch {} }
+    }, 8000);
+  }
+
   state() {
     const s = this.index.stats();
     return {
@@ -214,6 +225,16 @@ class Engine {
     if (!k) throw new Error('App key not configured.');
     const lim = this._limitePrevias();
     this.tg = new TelegramStorage({ apiId: k.apiId, apiHash: k.apiHash, session: session === undefined ? this.config.session : session, log: this.log, cacheDir: lim > 0 ? path.join(this._pastaCache(), 'previas') : null });
+    // Messages that failed to delete for network reasons pile up in the index
+    // and are retried on every reconciliation tick.
+    this.tg.onDeleteFailed = (ids, ref) => {
+      const m = (this.index.meta.pendentesApagar = this.index.meta.pendentesApagar || []);
+      for (const id of ids) {
+        const ex = m.find((x) => x.msgId === id && JSON.stringify(x.chat || null) === JSON.stringify(ref || null));
+        if (ex) ex.at = Date.now(); else m.push({ chat: ref || null, msgId: id, at: Date.now() });
+      }
+      this.index.changed();
+    };
     if (this.tg.previas) this.tg.previas.limite = lim * 1024 * 1024;
     this._carregarChave();
   }
@@ -248,6 +269,15 @@ class Engine {
     let k;
     if (this.index.meta.cifra && this.tg.chave && !senha) k = this.tg.chave; // já desbloqueada neste PC
     else if (this.index.meta.cifra) k = cifra.abrirCofre(this.index.meta.cifra, senha);
+    else if (this.tg.chave) {
+      // envelope perdido (ex.: índice restaurado de um snapshot antigo): reembrulhar a chave
+      // mestra DESTE PC com a senha digitada, em vez de criar uma chave nova e perder os
+      // arquivos já enviados sob a chave antiga.
+      k = this.tg.chave;
+      this.index.meta.cifra = cifra.embrulhar(k, senha);
+      this.index.changed();
+      this.log('Envelope reattached: existing master key wrapped with the password.');
+    }
     else {
       const r = cifra.criarCofre(senha);
       k = r.chave;
@@ -456,6 +486,13 @@ class Engine {
     const ch = await comTempo(this.tg.ensureChannel(this.config.channel), 60000);
     if (ch.created) this.log('Private channel created:', ch.title);
     else this.log('Using channel:', ch.title || this.config.channel?.title);
+    if (this.config.channel?.id && ch.id !== this.config.channel.id) {
+      // the channel was swapped/recreated: drop the stale snapshot pointer from the foreign
+      // channel, otherwise findLatestIndex forever sees "same" and the merge with the
+      // second machine deadlocks
+      this.log('Main channel changed: index snapshot pointer reset.');
+      this.config.lastBackupMsgId = null;
+    }
     this.config.channel = { id: ch.id, hash: ch.hash, title: ch.title || this.config.channel?.title || 'Tele2Drive' };
     this.saveConfig(this.config);
     await this._loadIndex(ch.created);
@@ -467,6 +504,8 @@ class Engine {
     this._emit();
     if (this.onLoggedIn) this.onLoggedIn();
   }
+
+
 
   async _loadIndex(fresh) {
     let hasLocal = this.index.load();
@@ -526,7 +565,7 @@ class Engine {
     for (const n of this.index.nodes.values()) {
       if (n.type === 'file') for (const pt of n.parts || []) if (!pt.chat || pt.dono) prevParts.push(pt);
     }
-    const { json, igualAoRemoto } = mesclarIndices(this._lerBase(), this.index.toJSON(), remoto.data);
+    const { json, igualAoRemoto, conflitos } = mesclarIndices(this._lerBase(), this.index.toJSON(), remoto.data);
     const antes = this.index.stats().files;
     const antesArqs = new Set();
     for (const n of this.index.nodes.values()) if (n.type === 'file') antesArqs.add(n.path);
@@ -544,6 +583,7 @@ class Engine {
       const sumiu = [...antesArqs].filter((p) => { const n = this.index.get(p); return !n || n.type !== 'file'; });
       this.log(`Merge removed ${sumiu.length} files: ${sumiu.slice(0, 25).join(', ')}${sumiu.length > 25 ? ` …and ${sumiu.length - 25} more` : ''}`);
     }
+    if (conflitos?.length) this.log(`Conflict on same path (both computers wrote it): ${conflitos.map((c) => c.path).join(', ')} — deterministic winner kept, loser's chunks cleaned.`);
     this._emit();
   }
 
@@ -691,6 +731,12 @@ class Engine {
         this._ultimaReconciliacao = Date.now();
         await this.pastas.verificarApagados();
         await reconciliarMensagensPrincipal(this.tg, this.index, this.log, (p) => this.apagarOrfas(p));
+        await this._retentarApagar();
+        if (Date.now() - (this.index.meta.ultimaSweep || 0) > 24 * 3600 * 1000) {
+          this.index.meta.ultimaSweep = Date.now();
+          this.index.changed();
+          this.pastas.svipOrfaos().catch((e) => this.log('Sweep: ' + (e.message || e)));
+        }
       }
       this._emit();
     });
@@ -723,6 +769,7 @@ class Engine {
     const pa = this.pastas;
     this.server = new DriveServer({
       index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(),
+      onEscritaFalhou: (p) => this._falhaEscrita(p),
       ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), cofreBloqueado: () => this._cofreBloqueado, canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
     });
     await this.server.listen(0);
@@ -875,9 +922,46 @@ class Engine {
     return remontar && !!this.mounter.letter;
   }
 
-  _scheduleBackup() {
+  _scheduleBackup(sec = 30000) {
     clearTimeout(this._backupTimer);
-    this._backupTimer = setTimeout(() => this.backupNow().catch((e) => this.log('Index backup failed:', e.message)), 30000);
+    const roda = () => this.backupNow().catch((e) => {
+      this.log('Index backup failed:', e.message);
+      // A FLOOD_WAIT longer than the threshold: instead of hammering the server every 30 s,
+      // sit out until the flood is over.
+      const f = /wait of (\d+)/i.exec(e.message || '');
+      this._scheduleBackup(f ? Math.min(Math.max(Number(f[1]) + 10, 30), 3600) * 1000 : 30000);
+    });
+    this._backupTimer = setTimeout(roda, sec);
+  }
+
+  /** Retries messages that network failures left undeleted (queue kept in the index). */
+  async _retentarApagar() {
+    const m = this.index.meta.pendentesApagar;
+    if (!m || !m.length || !this.tg) return;
+    const agora = Date.now();
+    const frescos = m.filter((x) => agora - (x.at || 0) <= 7 * 86400000);
+    if (frescos.length !== m.length) { this.index.meta.pendentesApagar = frescos; this.index.changed(); }
+    const grupos = new Map();
+    for (const x of frescos) {
+      const k = JSON.stringify(x.chat || null);
+      if (!grupos.has(k)) grupos.set(k, []);
+      grupos.get(k).push(x);
+    }
+    let limpos = 0;
+    for (const [, lote] of grupos) {
+      const ids = [...new Set(lote.map((x) => x.msgId))].slice(0, 200);
+      const ref = lote[0].chat || null;
+      try {
+        await this.tg.deleteMessages(ids, ref);
+        const set = new Set(ids); const k = JSON.stringify(ref);
+        this.index.meta.pendentesApagar = (this.index.meta.pendentesApagar || []).filter((x) => !(set.has(x.msgId) && JSON.stringify(x.chat || null) === k));
+        limpos += ids.length;
+      } catch { /* onDeleteFailed requeued it with a fresh timestamp */ }
+    }
+    if (limpos) {
+      this.index.changed();
+      this.log(`Retry-queue: ${limpos} message(s) finally removed from Telegram.`);
+    }
   }
 
   backupNow() {
@@ -887,7 +971,7 @@ class Engine {
       // antes de salvar, junta o que outro computador tenha mudado (para não apagar o trabalho dele)
       try {
         const remoto = await this.tg.findLatestIndex(this.config.lastBackupMsgId);
-        if (remoto && !remoto.igual) this._aplicarRemoto(remoto);
+        if (remoto && !remoto.igual && !remoto.cifrado) this._aplicarRemoto(remoto);
       } catch (e) { this.log('Could not check the channel index:', e.message); }
       const old = this.config.lastBackupMsgId;
       const json = this.index.toJSON();

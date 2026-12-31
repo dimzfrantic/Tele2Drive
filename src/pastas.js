@@ -473,6 +473,44 @@ class Pastas {
     }
   }
 
+  /**
+   * Age-based orphan sweep: channel messages older than N days that neither
+   * an index node nor a dedup entry references — corpses of interrupted uploads (a crash
+   * between sending a part and recording it in the index). They silently pile up in the channel.
+   */
+  async svipOrfaos({ idadeDias = 3, limite = 500 } = {}) {
+    // with a locked/empty index there are no references to check — the sweep would mow the live archive
+    if (this.e._cofreBloqueado || (this.e._indexBloqueado && this.e._indexBloqueado())) return 0;
+    if (!this.index.nodes || this.index.nodes.size < 2) return 0;
+    const corte = Date.now() - idadeDias * 86400000;
+    const cfg = (this.e && this.e.config) || {};
+    if (!cfg.channel) return 0; // no main-channel pointer — nothing to cross-check against
+    const canals = [{ ref: { type: 'channel', id: cfg.channel.id, hash: cfg.channel.hash }, chave: 'tdc', titulo: 'main' }];
+    for (const e of Object.values(this.mapa())) if (!e.off) canals.push({ ref: e.ref, chave: null, titulo: e.title });
+    const referenc = new Set();
+    for (const n of this.index.nodes.values()) for (const pt of n.parts || []) if (Number.isInteger(pt.msgId)) referenc.add(`${pt.chat ? pt.chat.type + pt.chat.id : 'tdc'}:${pt.msgId}`);
+    for (const ent of Object.values(this.index.meta.dedup || {})) if (ent && ent.msgId) referenc.add(`${ent.chat ? ent.chat.type + ent.chat.id : 'tdc'}:${ent.msgId}`);
+    if (cfg.lastBackupMsgId) referenc.add(`tdc:${cfg.lastBackupMsgId}`);
+    let total = 0;
+    for (const { ref, chave, titulo } of canals) {
+      const apagar = [];
+      const k0 = chave || `${ref.type}${ref.id}`;
+      try {
+        for await (const { msg } of this.tg.varrerMidia(ref, 0)) {
+          if ((msg.date || 0) * 1000 > corte) continue;
+          if (!referenc.has(`${k0}:${msg.id}`)) apagar.push(Number(msg.id));
+        }
+      } catch (err) { this.log(`Sweep "${titulo}": scan interrupted (${err.message}).`); continue; }
+      if (!apagar.length) continue;
+      const lote = apagar.slice(0, Math.max(0, limite - total));
+      if (!lote.length) break;
+      try { await this.tg.deleteMessages(lote, ref); total += lote.length; }
+      catch (e) { this.log(`Sweep "${titulo}": delete failed (${e.message}).`); }
+    }
+    if (total) this.log(`Sweep: ${total} orphan message(s) older than ${idadeDias} days cleaned up.`);
+    return total;
+  }
+
   /** Traz de volta uma pasta que foi tirada da unidade. */
   /**
    * Drops the entry from the folder list without touching Telegram. Used when the channel is

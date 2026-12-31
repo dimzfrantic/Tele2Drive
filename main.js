@@ -273,6 +273,12 @@ app.whenReady().then(async () => {
   });
   // depois de qualquer login (QR, telefone ou reconexão) monta a unidade sozinho
   engine.onLoggedIn = () => { if (config.autoMount !== false) autoMount(); };
+  // PUT didn't reach Telegram: show it to the human, not just a log line (a fuse copy silently loses files)
+  engine.onFalhaVisivel = (lista) => {
+    const corpo = `${lista.length} file(s) were not uploaded:\n${lista.slice(0, 6).join('\n')}${lista.length > 6 ? '\n…' : ''}`;
+    if (process.platform === 'win32' && tray && tray.displayBalloon) { try { tray.displayBalloon({ title: 'Tele2Drive', content: corpo, iconType: 'warning' }); } catch {} }
+    else if (Notification.isSupported()) { try { new Notification({ title: 'Tele2Drive', body: corpo, icon: iconPath }).show(); } catch {} }
+  };
   createWindow();
   const trayIcon = pasta ? nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray.png')) : nativeImage.createFromPath(iconPath);
   if (mac) trayIcon.setTemplateImage(false);
@@ -290,6 +296,18 @@ app.whenReady().then(async () => {
 
 app.on('second-instance', () => { if (win) { win.show(); win.focus(); } });
 app.on('before-quit', (e) => { if (!quitting) { e.preventDefault(); quitApp(); } });
+// systemctl restart sends SIGTERM, which Electron does not map to before-quit: without
+// this, unsaved index changes are silently lost (proven in production). Flush on exit.
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, () => {
+    if (quitting) return;
+    quitting = true;
+    const done = () => { try { app.exit(0); } catch { process.exit(0); } };
+    if (engine) engine.shutdown().then(done, done);
+    else done();
+    setTimeout(done, 15000); // insurance: never hang forever
+  });
+}
 
 // ---------- IPC (só invoke; o renderer não tem Node) ----------
 const wrap = (fn) => async (_e, ...args) => {

@@ -59,6 +59,16 @@ class IndexStore {
   }
 
   toJSON() {
+    // tombstones now apply on a single machine too: TTL cleanup used to run only inside mesclarIndices
+    const ts = this.meta.tombstones;
+    if (ts) {
+      const now = Date.now();
+      for (const k of Object.keys(ts)) {
+        const at = Number(ts[k]) || 0;
+        if (at > 1e12 && now - at > 30 * 24 * 3600 * 1000) delete ts[k];
+      }
+      if (!Object.keys(ts).length) delete this.meta.tombstones;
+    }
     return { app: 'xerife-teledisco', version: 1, rev: this.rev, savedAt: Date.now(), nodes: [...this.nodes.values()], meta: this.meta };
   }
 

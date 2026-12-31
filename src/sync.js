@@ -68,10 +68,10 @@ async function importarConversas(tg, index, conversas, { log, progresso, cancela
     if (cancelado && cancelado()) break;
     const pasta = `${PASTA_RAIZ}/${nomeSeguro(c.title, 'Chat')}`;
     const ck = chaveDoRef(c.ref);
-    let maior = c.lastId || 0, novos = 0, vistos = 0;
+    let maior = c.lastId || 0, novos = 0, vistos = 0, cortado = false;
     if (progresso) progresso({ conversa: c.title, novos: 0, vistos: 0 });
     for await (const { msg, info } of tg.varrerMidia(c.ref, c.lastId || 0)) {
-      if (cancelado && cancelado()) break;
+      if (cancelado && cancelado()) { cortado = true; break; }
       vistos++;
       maior = Math.max(maior, msg.id);
       if (!info || conhecidas.has(ck + ':' + msg.id)) continue;
@@ -88,8 +88,12 @@ async function importarConversas(tg, index, conversas, { log, progresso, cancela
       novos++; total++;
       if (progresso && novos % 10 === 0) progresso({ conversa: c.title, novos, vistos });
     }
-    c.lastId = maior;
-    c.sinc = Date.now();
+    // cancelled mid-sweep: do NOT move the cursor — otherwise unimported messages
+    // would be 'skipped forever'. Anything already in the index is re-skipped anyway.
+    if (!cortado) {
+      c.lastId = maior;
+      c.sinc = Date.now();
+    }
     index.changed();
     if (log) log(`Sync: ${c.title} -> ${novos} new file(s).`);
   }
@@ -120,9 +124,19 @@ function migrarCategorias(index, log) {
 
 // ---------- mesclagem entre computadores ----------
 const assinatura = (n) => (!n ? null : n.type === 'dir' ? 'd' : JSON.stringify([n.size, n.parts, n.mtime]));
+const ultimoMsg = (n) => Math.max(0, ...(n?.parts || []).map((p) => Number(p.msgId) || 0));
 
 function mesclarMeta(base, local, remoto) {
   const out = { ...(remoto || {}), ...(local || {}) };
+  // dedup map and the pending-delete queue are unioned (otherwise a second machine's snapshot loses them wholesale)
+  out.dedup = { ...(remoto && remoto.dedup), ...(local && local.dedup) };
+  const vistos = new Set();
+  out.pendentesApagar = [];
+  for (const x of [...((remoto && remoto.pendentesApagar) || []), ((local && local.pendentesApagar) || [])]) {
+    const k = JSON.stringify(x.chat || null) + ':' + x.msgId;
+    if (!vistos.has(k)) { vistos.add(k); out.pendentesApagar.push(x); }
+  }
+  if (!out.pendentesApagar.length) delete out.pendentesApagar;
   const cb = base?.sync?.chats || {}, cl = local?.sync?.chats || {}, cr = remoto?.sync?.chats || {};
   const chats = {};
   for (const k of new Set([...Object.keys(cl), ...Object.keys(cr)])) {
@@ -168,12 +182,26 @@ function mesclarIndices(base, local, remoto) {
     if (at > 0 && !(at > 1e12 && now - at > TOMBSTONE_TTL_MS)) tombstones[k] = at;
   }
   const out = new Map();
+  const conflitos = [];
   for (const k of new Set([...L.keys(), ...R.keys()])) {
     const b = B.get(k), l = L.get(k), r = R.get(k);
     const sb = assinatura(b), sl = assinatura(l), sr = assinatura(r);
     let pega = null;
-    if (l && r) pega = sl === sr ? l : sl === sb ? r : sr === sb ? l : ((r.mtime || 0) > (l.mtime || 0) ? r : l);
-    else if (l) pega = b && sl === sb ? null : l;       // apagado no outro computador
+    if (l && r) {
+      if (sl === sr) pega = l;
+      else if (sl === sb) pega = r;
+      else if (sr === sb) pega = l;
+      else {
+        // true conflict: both computers wrote the same path. The rule is deterministic
+        // on both sides: larger mtime wins, then the last msg id uploaded (globally unique),
+        // then the lexicographically larger signature.
+        conflitos.push({ path: l.path || r.path });
+        const ml = ultimoMsg(l), mr = ultimoMsg(r);
+        pega = (r.mtime || 0) !== (l.mtime || 0)
+          ? ((r.mtime || 0) > (l.mtime || 0) ? r : l)
+          : (mr !== ml ? (mr > ml ? r : l) : (sr >= sl ? r : l));
+      }
+    } else if (l) pega = b && sl === sb ? null : l;     // apagado no outro computador
     else pega = b && sr === sb ? null : r;              // apagado neste computador
     const tombAt = tombstones[k] || 0;
     if (pega && tombAt) {
@@ -192,6 +220,7 @@ function mesclarIndices(base, local, remoto) {
   return {
     json: { app: 'xerife-teledisco', version: 1, rev: Math.max(local?.rev || 0, remoto?.rev || 0) + (igual ? 0 : 1), nodes, meta },
     igualAoRemoto: igual,
+    conflitos,
   };
 }
 

@@ -13,6 +13,9 @@ const { aplicarCTR, novoCifrador } = require('./cifra');
 const crypto = require('crypto');
 const { FloodWaitGate } = require('./flood-wait');
 
+// Promise with a hard deadline (used where gramJS can hang without rejecting).
+const comTempo = (p, ms) => Promise.race([p, new Promise((_, rej) => { const t = setTimeout(() => rej(new Error('Telegram: no reply in ' + (ms / 1000) + 's')), ms); if (t.unref) t.unref(); })]);
+
 const CHANNEL_TITLE = 'Tele2Drive';
 const CHANNEL_MARK = '#teledisco-v1';
 const ANON_MARK = '#t2d-v2'; // marca dos canais anonimizados (título e descrição viram tokens)
@@ -209,17 +212,39 @@ class TelegramStorage {
 
   // ---------- Envio ----------
   /** Envia um arquivo local como documento. Retorna {msgId, size}. */
+  /** Message cache with eviction: TTL 1h, ~6000 entries max (a plain Map grew to
+   *  hundreds of MB on large libraries). */
+  _cachePut(ck, msg) {
+    this._msgCache.set(ck, { msg, at: Date.now() });
+    if (this._msgCache.size > 4000 && !this._cacheEvictT) {
+      this._cacheEvictT = setTimeout(() => {
+        this._cacheEvictT = null;
+        const agora = Date.now();
+        for (const [k, v] of this._msgCache) if (agora - v.at > 3600000) this._msgCache.delete(k);
+        while (this._msgCache.size > 6000) this._msgCache.delete(this._msgCache.keys().next().value);
+      }, 0);
+    }
+  }
+
   async uploadFile(localPath, displayName, caption, onProgress, ref) {
     const size = fs.statSync(localPath).size;
     const file = new CustomFile(displayName || path.basename(localPath), size, localPath);
-    const msg = await this.floodWait.run('messages.SendMedia', () => this.client.sendFile(ref ? this._peerDe(ref) : this.peer, {
-      file,
-      caption: (caption || '').slice(0, 1000),
-      forceDocument: true,
-      workers: 8,
-      progressCallback: onProgress ? (p) => onProgress(Number(p)) : undefined,
-    }));
-    this._msgCache.set((ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + msg.id, { msg, at: Date.now() });
+    // Upload watchdog for long sends: does not measure total time (a big file can take
+    // arbitrarily long), only silence — 2 minutes without a single progress tick is a dead
+    // socket, not a slow connection.
+    let vivo = Date.now(), fim = false;
+    const vigia = (async () => { for (;;) { await new Promise((r) => setTimeout(r, 15000)); if (fim) return; if (Date.now() - vivo > 120000) throw new Error('Telegram: upload stalled (no server reply)'); } })();
+    let msg;
+    try {
+      msg = await Promise.race([this.floodWait.run('messages.SendMedia', () => this.client.sendFile(ref ? this._peerDe(ref) : this.peer, {
+        file,
+        caption: (caption || '').slice(0, 1000),
+        forceDocument: true,
+        workers: 8,
+        progressCallback: (p) => { vivo = Date.now(); if (onProgress) onProgress(Number(p)); },
+      })), vigia]);
+    } finally { fim = true; }
+    this._cachePut((ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + msg.id, msg);
     return { msgId: msg.id, size };
   }
 
@@ -324,7 +349,7 @@ class TelegramStorage {
           file: arq, caption: (caption || '').slice(0, 1000), forceDocument: true,
           attributes: [new Api.DocumentAttributeFilename({ fileName: nome })],
         }), { isCancelled: () => cancelado });
-        tg._msgCache.set((ref2 ? `${ref2.type}${ref2.id || ''}` : 'tdc') + ':' + msg.id, { msg, at: Date.now() });
+        tg._cachePut((ref2 ? `${ref2.type}${ref2.id || ''}` : 'tdc') + ':' + msg.id, msg);
         return cif ? { msgId: msg.id, size: recebido, cx: cif.iv } : { msgId: msg.id, size: recebido };
       },
       cancelar() { cancelado = true; },
@@ -346,10 +371,40 @@ class TelegramStorage {
     const pre = ref ? `channel${ref.id}` : 'tdc';
     for (let i = 0; i < list.length; i += 100) {
       const slice = list.slice(i, i + 100);
-      await this.floodWait.run('channels.DeleteMessages', () => this.client.invoke(new Api.channels.DeleteMessages({ channel: canal, id: slice })));
+      try {
+        await this.floodWait.run('channels.DeleteMessages', () => this.client.invoke(new Api.channels.DeleteMessages({ channel: canal, id: slice })));
+      } catch (e) {
+        // The channel no longer exists (deleted/hidden): its messages died with it — goal
+        // reached, stay silent so an orphan sweep does not scream CHANNEL_PRIVATE every pass.
+        const code = (e && (e.errorMessage || e.message)) || '';
+        if (/CHANNEL_PRIVATE|CHANNEL_ID_INVALID|CHANNELS_LIST_EMPTY/i.test(code)) {
+          slice.forEach((id) => this._msgCache.delete(pre + ':' + id));
+          return;
+        }
+        // Network failure: the slice was not deleted — report to the host so it can queue a
+        // retry, otherwise the tombstone expires after 30 days and the file "resurrects"
+        // from somebody else's snapshot.
+        if (this.onDeleteFailed) { try { this.onDeleteFailed(slice, ref || null); } catch {} }
+        throw e;
+      }
       slice.forEach((id) => this._msgCache.delete(pre + ':' + id));
     }
   }
+
+  /** true when the message still lives in the channel (used by upload dedup). */
+  async temMensagem(ref, msgId) {
+    try {
+      const canal = ref && ref.type === 'channel'
+        ? new Api.InputChannel({ channelId: bigInt(ref.id), accessHash: bigInt(ref.hash || 0) }) : this.peer;
+      const msgs = await comTempo(this.client.getMessages(canal, { ids: [msgId] }), 15000);
+      const m = Array.isArray(msgs) && msgs[0];
+      // MessageEmpty is still a "message": a deleted chunk returns an empty object,
+      // and for dedup only a document/photo is alive — otherwise a resurrected id
+      // drags the node into a resurrect/evacuate loop.
+      return !!(m && m.media && (m.media.document || m.media.photo));
+    } catch { return false; }
+  }
+
 
   // ---------- Pastas = canais privados ----------
   async criarCanal(titulo) {
@@ -441,7 +496,15 @@ class TelegramStorage {
   /** Para cada id, true se a mensagem ainda existe com arquivo. */
   async mensagensExistem(ref, ids) {
     const msgs = await this.floodWait.run('messages.GetMessages', () => this.client.getMessages(this._peerDe(ref), { ids }));
-    return ids.map((_, i) => !!(msgs[i] && msgs[i].media && !(msgs[i] instanceof Api.MessageEmpty)));
+    // GetMessages does not guarantee the requested order or length: match by id,
+    // otherwise the "tail" of the batch is falsely reported dead and reconciliation
+    // evacuates fresh files.
+    const byId = new Map();
+    for (const m of msgs || []) if (m && m.id != null) byId.set(String(m.id), m);
+    return ids.map((id) => {
+      const m = byId.get(String(id));
+      return !!(m && !(m instanceof Api.MessageEmpty) && m.media);
+    });
   }
 
   async canalExiste(ref) {
@@ -499,7 +562,7 @@ class TelegramStorage {
     if (!msg || !msg.media || !(msg.media.document || msg.media.photo)) {
       throw Object.assign(new Error(`Message ${msgId} not found (was it deleted on Telegram?)`), { code: 'ENOENT' });
     }
-    this._msgCache.set(ck, { msg, at: Date.now() });
+    this._cachePut(ck, msg);
     return msg;
   }
 
@@ -631,7 +694,7 @@ class TelegramStorage {
         const lote = ids.slice(i, i + 100);
         const msgs = await this.client.getMessages(this._peerDe(ref), { ids: lote });
         msgs.forEach((m) => {
-          if (m && m.media && (m.media.document || m.media.photo)) this._msgCache.set((ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + m.id, { msg: m, at: Date.now() });
+          if (m && m.media && (m.media.document || m.media.photo)) this._cachePut((ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + m.id, m);
         });
       }
     }
@@ -766,9 +829,21 @@ class TelegramStorage {
       }
       return best;
     };
-    // Read recent channel timeline first (avoids Telegram server-side search indexing lag after upload)
-    let best = achar(await this.floodWait.run('messages.GetHistory', () => this.client.getMessages(this.peer, { limit: 30 })));
-    if (!best) best = achar(await this.floodWait.run('messages.Search', () => this.client.getMessages(this.peer, { limit: 30, search: INDEX_FILE_NAME })));
+    // Delta walk from newest to oldest down to the snapshot we already have: pages come
+    // newest-first, so the first page containing a snapshot yields the current one. No
+    // "100-message window" — thousands of the neighbour's uploads can sit between snapshots.
+    let best = null, offId = 0, paginas = 0;
+    for (;;) {
+      const msgs = await comTempo(this.floodWait.run('messages.GetHistory', () => this.client.getMessages(this.peer, { limit: 100, ...(offId ? { offsetId: offId } : {}) })), 45000);
+      if (!msgs || !msgs.length) break;
+      const b = achar(msgs);
+      if (b) { best = b; break; }
+      const menor = Math.min(...msgs.map((m) => Number(m.id)));
+      if (menor === offId) break;
+      offId = menor; paginas++;
+      if (paginas > 200 || !conhecido || menor <= conhecido) break;
+    }
+    if (!best) best = achar(await comTempo(this.floodWait.run('messages.Search', () => this.client.getMessages(this.peer, { limit: 100, search: INDEX_FILE_NAME })), 45000));
     if (!best) return null;
     if (conhecido && best.id <= conhecido) return { msgId: best.id, igual: true };
     const buf = await this.floodWait.run('upload.GetFile(index)', () => this.client.downloadMedia(best, {}));
