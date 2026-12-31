@@ -10,7 +10,7 @@ const mac = process.platform === 'darwin';
 const linux = process.platform === 'linux';
 const pasta = mac || linux;
 const { winfspInstalled } = require(mac ? './src/mount-mac' : linux ? './src/mount-linux' : './src/mount');
-const { chaveLocal } = require('./src/chave-local');
+const { chaveLocal, protegerArquivo } = require('./src/chave-local');
 const atualizacao = require('./src/atualizacao');
 
 if (linux) {
@@ -29,7 +29,10 @@ if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 // Versão portátil: guarda tudo ao lado do .exe
 const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
 const dataDir = portableDir ? path.join(portableDir, 'Tele2Drive-dados') : path.join(app.getPath('userData'), 'dados');
-fs.mkdirSync(dataDir, { recursive: true });
+fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+// The folder holds the local key, the encrypted login and the index. Keep it owner-only, and
+// repair a folder created 0755 by an earlier version.
+if (process.platform !== 'win32') { try { fs.chmodSync(dataDir, 0o700); } catch {} }
 const configFile = path.join(dataDir, 'config.json');
 const rcloneName = pasta ? 'rclone' : 'rclone.exe';
 const rclonePath = app.isPackaged ? path.join(process.resourcesPath, 'vendor', rcloneName) : path.join(__dirname, 'vendor', rcloneName);
@@ -100,9 +103,13 @@ function saveConfig(cfg) {
   }
   const txt = JSON.stringify(out, null, 2);
   const tmp = configFile + '.tmp';
-  fs.writeFileSync(tmp, txt);
+  // The encrypted secrets are only as private as the file holding them: write 0600 from the
+  // start (never 0644, not even for the moment between write and rename) and fix older files.
+  fs.writeFileSync(tmp, txt, { mode: 0o600 });
+  protegerArquivo(tmp);
   fs.renameSync(tmp, configFile);
-  try { fs.writeFileSync(configFile + '.bak', txt); } catch {}
+  protegerArquivo(configFile);
+  try { fs.writeFileSync(configFile + '.bak', txt, { mode: 0o600 }); protegerArquivo(configFile + '.bak'); } catch {}
   registrarPastaCache(cfg);
 }
 

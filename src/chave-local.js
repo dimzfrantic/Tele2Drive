@@ -14,13 +14,26 @@ const crypto = require('crypto');
  */
 function chaveLocal(dataDir) {
   const p = path.join(dataDir, 'chave-local.bin');
-  try { const k = fs.readFileSync(p); if (k.length === 32) return k; } catch {}
+  try {
+    const k = fs.readFileSync(p);
+    if (k.length === 32) { protegerArquivo(p); return k; }
+  } catch {}
   if (process.env.CREDENTIALS_DIRECTORY) {
     throw new Error('chaveLocal: systemd TPM credential present but unreadable — refusing to generate a new local key');
   }
   const k = crypto.randomBytes(32);
-  fs.writeFileSync(p, k);
+  // This file IS the key that opens the saved session and the encryption secrets in config.json.
+  // Default permissions would be 0644: on a shared machine, or in portable mode on a shared
+  // drive, any other local user could read it. Create it 0600, and repair an older 0644 file.
+  fs.writeFileSync(p, k, { mode: 0o600 });
+  protegerArquivo(p);
   return k;
 }
 
-module.exports = { chaveLocal };
+/** Make a file owner-only (0600). No-op on Windows, where permissions live in NTFS ACLs. */
+function protegerArquivo(p) {
+  if (process.platform === 'win32') return;
+  try { if ((fs.statSync(p).mode & 0o777) !== 0o600) fs.chmodSync(p, 0o600); } catch {}
+}
+
+module.exports = { chaveLocal, protegerArquivo };

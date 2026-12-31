@@ -5,14 +5,17 @@
 //   2. the systemd TPM credential is never silently replaced by a fresh local key;
 //   3. the index file is written with mode 0600;
 //   4. (POSIX) the rclone mount passes the bearer token and the rc password via the
-//      environment, never via argv (argv is world-readable through /proc/<pid>/cmdline).
+//      environment, never via argv (argv is world-readable through /proc/<pid>/cmdline);
+//   5. (POSIX) chave-local.bin is written 0600, and an older 0644 file is repaired on read;
+//   6. the WebDAV bearer check is constant time and survives odd Authorization headers.
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { Engine } = require('../src/engine');
 const { IndexStore } = require('../src/index-store');
-const { chaveLocal } = require('../src/chave-local');
+const { chaveLocal, protegerArquivo } = require('../src/chave-local');
+const { DriveServer } = require('../src/webdav');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-hardening-'));
 
@@ -95,6 +98,46 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-hardening-'));
       assert.ok(envPart.includes('RCLONE_WEBDAV_BEARER_TOKEN=' + token), 'token not passed via environment');
       assert.ok(/RCLONE_RC_PASS=[0-9a-f]{32}/.test(envPart), 'rc password not passed via environment');
       delete process.env.DUMP;
+    }
+
+    // ---- 5) the local key is owner-only, and an older world-readable file is repaired ----
+    if (process.platform !== 'win32') {
+      const dir5 = path.join(tmp, 'modo-chave');
+      fs.mkdirSync(dir5);
+      chaveLocal(dir5); // fresh key
+      const arqChave = path.join(dir5, 'chave-local.bin');
+      assert.strictEqual(fs.statSync(arqChave).mode & 0o777, 0o600, 'chave-local.bin must be created 0600');
+
+      // a key left behind 0644 by an older version is tightened the next time it is read
+      fs.chmodSync(arqChave, 0o644);
+      chaveLocal(dir5);
+      assert.strictEqual(fs.statSync(arqChave).mode & 0o777, 0o600, 'an existing 0644 key must be repaired');
+
+      // the shared helper used for config.json does the same job
+      const solto = path.join(dir5, 'config.json');
+      fs.writeFileSync(solto, '{}');
+      fs.chmodSync(solto, 0o644);
+      protegerArquivo(solto);
+      assert.strictEqual(fs.statSync(solto).mode & 0o777, 0o600, 'protegerArquivo must make a file 0600');
+    }
+
+    // ---- 6) the bearer check is constant time and refuses everything but the exact token ----
+    {
+      const token = 'a'.repeat(48);
+      const srv = new DriveServer({ index: new IndexStore(path.join(tmp, 'wd.json')), storage: {}, token });
+      const porta = await srv.listen(0);
+      const bater = (headers) => fetch(`http://127.0.0.1:${porta}/`, { method: 'PROPFIND', headers })
+        .then((r) => r.status);
+
+      // An empty or short header must not throw: crypto.timingSafeEqual rejects buffers of
+      // different lengths, so the length guard has to run before it.
+      assert.strictEqual(await bater({}), 401, 'a missing Authorization header must be refused');
+      assert.strictEqual(await bater({ Authorization: '' }), 401, 'an empty Authorization must be refused');
+      assert.strictEqual(await bater({ Authorization: 'Bearer' }), 401, 'a short header must be refused');
+      assert.strictEqual(await bater({ Authorization: 'Bearer ' + 'b'.repeat(48) }), 401, 'a wrong token must be refused');
+      assert.strictEqual(await bater({ Authorization: 'Basic ' + token }), 401, 'the wrong scheme must be refused');
+      assert.notStrictEqual(await bater({ Authorization: `Bearer ${token}`, Depth: '1' }), 401, 'the right token must be accepted');
+      await srv.close();
     }
 
     console.log('test-hardening: OK');

@@ -26,6 +26,21 @@ const ehMacMuell = (p) => {
 const JUNK_DATEI_MAX = 256 * 1024;
 const JUNK_SUMME_MAX = 1024 * 1024;
 
+/**
+ * Compare the Authorization header in constant time. A plain `!==` returns as soon as two bytes
+ * differ, so the time it takes leaks how much of the token the caller already guessed. The server
+ * only listens on 127.0.0.1, so this is defence in depth rather than a live hole, but any local
+ * process can reach the port and the check costs nothing.
+ */
+function tokenConfere(recebido, esperado) {
+  const a = Buffer.from(String(recebido));
+  const b = Buffer.from(String(esperado));
+  // Lengths differ: compare `b` with itself so the work done does not depend on the input,
+  // then fail anyway.
+  if (a.length !== b.length) return crypto.timingSafeEqual(b, b) && false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 const tagParte = (x) => (x.chat ? `${x.chat.type[0]}${x.chat.id || ''}.${x.msgId}` : x.msgId);
 
 class DriveServer {
@@ -138,7 +153,7 @@ class DriveServer {
   async _handle(req, res) {
     if (this.token) {
       const auth = req.headers.authorization || '';
-      if (auth !== `Bearer ${this.token}`) { res.writeHead(401, { 'WWW-Authenticate': 'Bearer' }); return res.end(); }
+      if (!tokenConfere(auth, `Bearer ${this.token}`)) { res.writeHead(401, { 'WWW-Authenticate': 'Bearer' }); return res.end(); }
     }
     const p = this._pathOf(req);
     if (process.platform === 'darwin' && ehMacMuell(p)) return this._handleJunk(req, res, p);
