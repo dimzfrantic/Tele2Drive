@@ -53,7 +53,7 @@ from [my.telegram.org](https://my.telegram.org) (*API development tools*) — se
 Requirements: Windows 10 or 11 (64-bit) and a Telegram account. If Windows shows "Windows protected
 your PC", click **More info › Run anyway** (the program has no paid code-signing certificate).
 
-macOS on Apple Silicon can mount the same drive as a Finder folder. Build it with `npm run dist:mac` after placing the macOS rclone binary at `vendor/rclone`. The Mac build is unsigned: on first open, allow it once in System Settings › Privacy & Security. macFUSE is not required.
+macOS on Apple Silicon can mount the same drive as a Finder folder. Build it with `npm run dist:mac` after placing the macOS rclone binary at `vendor/rclone`. The Mac build is signed ad-hoc, not with an Apple developer certificate, so macOS blocks it on first open: click **Done** (not *Move to Bin*), then **Open Anyway** in System Settings › Privacy & Security. macFUSE is not required.
 
 Linux can mount the same drive as a folder, usually `~/Tele2Drive`. Build it with `npm run dist:linux` after placing the Linux rclone binary at `vendor/rclone`. FUSE must be available (`fuse3` on current Mint and Ubuntu).
 
