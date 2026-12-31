@@ -22,11 +22,12 @@ function harness(chave) {
 }
 
 (async () => {
-  // keyed: creation gets a stable creator tag
+  // keyed: creation gets a stable creator tag; under #41 the keyed title is a
+  // random token, so the tag rides on the token — machine identity without the name
   const a = harness(Buffer.alloc(32, 1));
   await a.pa._criar('/Fotos');
   const t1 = a.criados[0];
-  assert.match(t1, /^Fotos~[0-9a-f]{4}$/, 'keyed creation carries a hex creator tag');
+  assert.match(t1, /^[0-9a-f]{12}~[0-9a-f]{4}$/, 'keyed creation carries a hex creator tag');
   await a.pa._criar('/Filmes');
   assert.strictEqual(a.criados[1].split('~')[1], t1.split('~')[1], 'the tag is stable per index');
   assert.strictEqual(a.index.meta.device.tag, t1.split('~')[1]);

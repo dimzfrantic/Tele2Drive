@@ -28,6 +28,11 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
 
 (async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'teledisco-test-'));
+  const mntLixo = path.join(os.tmpdir()); // also clean up leftover mount points on exit
+  process.on('exit', () => {
+    try { fs.rmSync(base, { recursive: true, force: true }); } catch {}
+    try { for (const d of fs.readdirSync(mntLixo)) if (/^(tele2drive-mnt|tdsync|tdpastas|tdparent|tdcancel|tdlogin|tdenvio|tdicones|tdpriv)-/.test(d)) fs.rmSync(path.join(mntLixo, d), { recursive: true, force: true }); } catch {}
+  });
   const index = new IndexStore(path.join(base, 'indice.json'));
   const storage = new FakeStorage(path.join(base, 'fake-telegram'));
   const token = 'tok' + Date.now();

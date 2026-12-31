@@ -11,6 +11,7 @@ const { Engine } = require('../src/engine');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tdcancel-'));
+process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} });
 
 function fakeStorage() {
   const st = { canceladas: 0, concluidas: 0, apagadas: [] };

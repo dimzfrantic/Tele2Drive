@@ -11,6 +11,7 @@ const { Pastas } = require('../src/pastas');
 const { mesclarIndices } = require('../src/sync');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tdpastas-'));
+process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} });
 const agora = () => Math.floor(Date.now() / 1000);
 
 class FakeTG {
@@ -189,6 +190,35 @@ function req(port, method, p, body, headers = {}) {
   await pa.importar();
   assert.ok(!index.get('/TombCh/old.txt'), 'importar skips file blocked by newer tombstone');
   console.log('OK: importar respects tombstones');
+
+  // 9) encrypted mode: the name registry returns the folder with its human name
+  // after the folder entry is lost
+  tg.chave = true;
+  await req(port, 'MKCOL', '/Genetika');
+  await req(port, 'PUT', '/Genetika/report.txt', Buffer.from('REL'));
+  await pa.processarPendentes();
+  const encE = pa.entrada('/Genetika');
+  assert.ok(/^[0-9a-f]{12}~[0-9a-f]{4}$/.test(encE.title), 'under encryption the channel gets a hex token title carrying the creator tag');
+  assert.strictEqual(index.meta.nomesPastas[encE.title], '/Genetika', 'token recorded in the registry');
+  // rename while encrypted: title stays a token, the registry maps the token to the new path
+  await req(port, 'MOVE', '/Genetika', null, { Destination: '/DNK' });
+  assert.strictEqual(index.meta.nomesPastas[encE.title], '/DNK');
+  await pa.detectar();
+  assert.ok(pa.entrada('/DNK'), 'the renamed folder did NOT fall back to the token name');
+  // lose the folder entry (like a merge-kill): the channel is alive, the entry is gone
+  for (const [k, v] of Object.entries(pa.mapa())) if (v === encE) delete pa.mapa()[k];
+  await pa.detectar();
+  assert.ok(pa.entrada('/DNK'), 're-adoption returned the human name');
+  assert.strictEqual(pa.entrada('/DNK').title, encE.title, 'title stayed the token');
+  console.log('OK: the nomesPastas registry keeps human folder names while encrypted');
+
+  // 10) the trash is a system folder: no channel allowed for it
+  await req(port, 'MKCOL', '/.Trash-1000/files');
+  await req(port, 'MKCOL', '/.Trash-1000/info');
+  await req(port, 'PUT', '/.Trash-1000/info/x.trashinfo', Buffer.alloc(0));
+  await pa.processarPendentes();
+  assert.ok(!pa.entrada('/.Trash-1000'), 'the trash folder gets no channel');
+  console.log('OK: the trash folder never adopts a channel');
 
   await srv.close();
   fs.rmSync(tmp, { recursive: true, force: true });

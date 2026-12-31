@@ -148,6 +148,9 @@ function mesclarMeta(base, local, remoto) {
   const ids = new Set([...Object.values(local?.pastas || {}), ...Object.values(remoto?.pastas || {})].filter((e) => e && e.ref).map((e) => String(e.ref.id)));
   out.pastas = {};
   for (const id of ids) { const e = porCanal.get(id); out.pastas[keyOf(e.path)] = e; }
+  // registry token->name: merged; the local machine overwrites stale names
+  const nomes = { ...(base?.nomesPastas || {}), ...(remoto?.nomesPastas || {}), ...(local?.nomesPastas || {}) };
+  if (Object.keys(nomes).length) out.nomesPastas = nomes;
   return out;
 }
 
@@ -185,7 +188,7 @@ function mesclarIndices(base, local, remoto) {
   else delete meta.tombstones;
   const nodes = [...out.values()];
   let igual = nodes.length === R.size && nodes.every((n) => assinatura(R.get(keyOf(n.path))) === assinatura(n));
-  if (igual) igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {}) && JSON.stringify(meta.cifra || null) === JSON.stringify(remoto?.meta?.cifra || null) && JSON.stringify(meta.tombstones || {}) === JSON.stringify(remoto?.meta?.tombstones || {});
+  if (igual) igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {}) && JSON.stringify(meta.nomesPastas || {}) === JSON.stringify(remoto?.meta?.nomesPastas || {}) && JSON.stringify(meta.cifra || null) === JSON.stringify(remoto?.meta?.cifra || null) && JSON.stringify(meta.tombstones || {}) === JSON.stringify(remoto?.meta?.tombstones || {});
   return {
     json: { app: 'xerife-teledisco', version: 1, rev: Math.max(local?.rev || 0, remoto?.rev || 0) + (igual ? 0 : 1), nodes, meta },
     igualAoRemoto: igual,

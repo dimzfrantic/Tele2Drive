@@ -22,3 +22,13 @@ artigo/
 
 # chave do app (nao versionar)
 .apikey.txt
+*.bak
+*.orig
+*.rej
+*.swp
+config.json
+indice.json
+indice-base.json
+chave-local.bin
+*.cred
+dados/

@@ -15,7 +15,12 @@ const { FloodWaitGate } = require('./flood-wait');
 
 const CHANNEL_TITLE = 'Tele2Drive';
 const CHANNEL_MARK = '#teledisco-v1';
+const ANON_MARK = '#t2d-v2'; // marca dos canais anonimizados (título e descrição viram tokens)
 const INDEX_FILE_NAME = 'teledisco-indice.json';
+// Índice cifrado com a chave-mestra (v2): o Telegram passa a ver só o cofre (aberto pela senha) e um blob.
+// O nome é um falso hex genérico — sem marca do app e sem sufixo que denuncie encriptação.
+const INDEX_FILE_CIFRADO = 'c4a1f8be93d07e12.dat';
+const INDEX_FILE_CIFRADO_V1 = 'teledisco-indice.tdc'; // versões 0.11.x enviavam com este nome
 const CHUNK = 1024 * 1024; // 1 MiB por requisição (máximo do upload.GetFile)
 const PARALLEL = 4;
 const UP_PARTE = 512 * 1024;            // tamanho de cada pedaço enviado (máximo do Telegram)
@@ -178,13 +183,14 @@ class TelegramStorage {
         return { ...saved, created: false };
       } catch (e) { this.log('Saved channel invalid, searching...', e.message); this.peer = null; }
     }
-    // procura nos diálogos um canal criado pelo app
+    // procura nos diálogos um canal criado pelo app (título pode ser anônimo — marca na descrição decide)
     for await (const d of this.client.iterDialogs({ limit: 500 })) {
       const ent = d.entity;
-      if (ent instanceof Api.Channel && ent.creator && ent.title === CHANNEL_TITLE) {
+      if (ent instanceof Api.Channel && ent.creator) {
         try {
           const full = await this.client.invoke(new Api.channels.GetFullChannel({ channel: ent }));
-          if ((full.fullChat.about || '').includes(CHANNEL_MARK)) {
+          const about = full.fullChat.about || '';
+          if (about.includes(CHANNEL_MARK) || about.includes(ANON_MARK)) {
             this.peer = new Api.InputPeerChannel({ channelId: ent.id, accessHash: ent.accessHash });
             return { id: ent.id.toString(), hash: ent.accessHash.toString(), title: ent.title, created: false };
           }
@@ -193,7 +199,7 @@ class TelegramStorage {
     }
     const res = await this.client.invoke(new Api.channels.CreateChannel({
       title: CHANNEL_TITLE,
-      about: `Tele2Drive storage. Do not delete the messages here. ${CHANNEL_MARK}`,
+      about: `Do not delete the messages here. ${CHANNEL_MARK}`,
       broadcast: true,
     }));
     const ch = res.chats.find((c) => c instanceof Api.Channel);
@@ -226,7 +232,10 @@ class TelegramStorage {
     const tg = this;
     const fileId = bigInt.randBetween(bigInt(1), bigInt('9223372036854775807'));
     const cif = cifrar ? novoCifrador(cifrar) : null;
-    const conhecido = Number.isFinite(tamanho) && tamanho >= 0;
+    // envio cifrado: o tamanho nunca vai announced (chunks com total -1 até ao fim) —
+    // é isso que permite colar lixo aleatório no fim sem INVALID_PARTS, e o Telegram
+    // nem pela ordem dos pacotes sabe o tamanho final até ao último pedaço
+    const conhecido = !cifrar && Number.isFinite(tamanho) && tamanho >= 0;
     let grande = conhecido ? tamanho > UP_GRANDE : null; // null = ainda não sabe
     const totalConhecido = conhecido ? Math.max(1, Math.ceil(tamanho / UP_PARTE)) : -1;
     let pend = [], pendTam = 0, idx = 0, recebido = 0, enviado = 0, erro = null, cancelado = false;
@@ -292,6 +301,11 @@ class TelegramStorage {
       },
       async concluir(caption) {
         if (grande === null) grande = false;
+        if (cif && recebido && !cancelado) { // disfarça o tamanho: lixo cifrado no fim, o índice guarda o tamanho lógico
+          const cap = Math.max(65536, Math.floor(recebido * 0.12));
+          const pad = 4096 + (crypto.randomBytes(4).readUInt32BE(0) % cap);
+          const lixo = crypto.randomBytes(pad); pend.push(lixo); pendTam += pad;
+        }
         await despejar(true);
         if (!conhecido && pendTam > 0) { // último pedaço: agora o total é conhecido
           await Promise.all([...voando]).catch(() => {});
@@ -341,15 +355,81 @@ class TelegramStorage {
   async criarCanal(titulo) {
     const res = await this.client.invoke(new Api.channels.CreateChannel({
       title: String(titulo).slice(0, 128),
-      about: 'Tele2Drive folder. Whatever you send here shows up in the folder on your computer. #teledisco-pasta',
+      about: `Do not delete the messages here. ${ANON_MARK} #teledisco-pasta`,
       broadcast: true,
     }));
     const ch = res.chats.find((c) => c instanceof Api.Channel);
     return { type: 'channel', id: ch.id.toString(), hash: ch.accessHash.toString() };
   }
 
+  /** Fresh access hash for a channel: GetChannels with the current hash first,
+      then raw GetDialogs (the archive included). */
+  async _refrescarHash(ref) {
+    try {
+      const r = await this.client.invoke(new Api.channels.GetChannels({ id: [new Api.InputChannel({ channelId: bigInt(ref.id), accessHash: bigInt(ref.hash || 0) })] }));
+      const ch = (r.chats || []).find((x) => String(x.id) === String(ref.id));
+      if (ch && ch.accessHash != null) return ch.accessHash.toString();
+    } catch {}
+    for (const folderId of [0, 1]) {
+      try {
+        const got = await this.client.invoke(new Api.messages.GetDialogs({ offsetDate: 0, offsetId: 0, offsetPeer: new Api.InputPeerEmpty(), limit: 100, hash: bigInt(0), folderId }));
+        for (const ch of got.chats || []) {
+          if (ch instanceof Api.Channel && String(ch.id) === String(ref.id) && ch.accessHash != null) return ch.accessHash.toString();
+        }
+      } catch {}
+    }
+    return null;
+  }
+
+  /** Propagates the fresh hash to index.part.chat and meta.pastas.ref so every later
+      call uses a valid one. */
+  _persistirHash(id, hash) {
+    const idx = this.index;
+    if (!idx || !hash) return false;
+    let mudou = false;
+    for (const n of idx.nodes.values()) for (const pt of n.parts || []) {
+      if (pt.chat && String(pt.chat.id) === String(id) && pt.chat.hash !== hash) { pt.chat.hash = hash; mudou = true; }
+    }
+    for (const ent of Object.values(idx.meta.pastas || {})) {
+      if (ent.ref && String(ent.ref.id) === String(id) && ent.ref.hash !== hash) { ent.ref.hash = hash; mudou = true; }
+    }
+    if (mudou) idx.changed();
+    return mudou;
+  }
+
+  /** Keeps the hash returned by an update response (rename/editAbout) — CHANNEL_PRIVATE prevention. */
+  _capturarHash(res, ref) {
+    try {
+      const chats = [...((res && res.chats) || []), ...(((res && res.actual) || {}).chats || [])];
+      const ch = chats.find((x) => x instanceof Api.Channel && String(x.id) === String(ref.id) && x.accessHash != null);
+      if (ch) { const h = ch.accessHash.toString(); this._persistirHash(ref.id, h); return h; }
+    } catch {}
+    return null;
+  }
+
+  /** Troca a descrição (about) do canal. Não existe channels.editAbout na esquema actual
+   *  (nem no GramJS 2.26, nem no api.tl do Telegram): o método é messages.editChatAbout,
+   *  que aceita InputPeerChannel. A resposta é Bool, por isso o accessHash não é renovado
+   *  aqui — quem o precisa (renomearCanal/_anonimizar) já o captura do EditTitle. */
+  async editarSobre(ref, texto) {
+    const peer = new Api.InputPeerChannel({ channelId: bigInt(ref.id), accessHash: bigInt(ref.hash || 0) });
+    return this.client.invoke(new Api.messages.EditChatAbout({ peer, about: String(texto).slice(0, 255) }));
+  }
+
   async renomearCanal(ref, titulo) {
-    await this.client.invoke(new Api.channels.EditTitle({ channel: new Api.InputChannel({ channelId: bigInt(ref.id), accessHash: bigInt(ref.hash || 0) }), title: String(titulo).slice(0, 128) }));
+    const res = await this.client.invoke(new Api.channels.EditTitle({ channel: new Api.InputChannel({ channelId: bigInt(ref.id), accessHash: bigInt(ref.hash || 0) }), title: String(titulo).slice(0, 128) }));
+    this._capturarHash(res, ref);
+  }
+
+  /** Título vira token aleatório; descrição — quando a camada do GramJS permitir (editAbout). */
+  async anonimizarCanal(ref, titulo) {
+    const ch = new Api.InputChannel({ channelId: bigInt(ref.id), accessHash: bigInt(ref.hash || 0) });
+    const r1 = await this.client.invoke(new Api.channels.EditTitle({ channel: ch, title: String(titulo).slice(0, 128) }));
+    this._capturarHash(r1, ref);
+    // Antes isto caía num catch silencioso: channels.editAbout não existe na esquema actual e
+    // a marca ficava visível na descrição do canal. Agora vai messages.editChatAbout, e uma
+    // falha aparece — _anonimizar no engine já registra o motivo.
+    await this.editarSobre(ref, `Do not delete the messages here. ${ANON_MARK}`);
   }
 
   /** Encaminha mensagens (sem reenviar o arquivo). Retorna os novos ids na mesma ordem. */
@@ -453,6 +533,15 @@ class TelegramStorage {
         const m = e.errorMessage || '';
         if (e.code === 'ENOENT') throw e;
         if (m.startsWith('FILE_REFERENCE')) { state.refRefresh = true; continue; }
+        if (m === 'CHANNEL_PRIVATE' && part && part.chat) {
+          // the channel hash rotated (rename/editAbout): refresh it and retry once
+          // per read attempt
+          if (!state._privateRetried) {
+            state._privateRetried = true;
+            const h = await this._refrescarHash(part.chat);
+            if (h) { this._persistirHash(part.chat.id, h); continue; }
+          }
+        }
         if (e.newDc || m.startsWith('FILE_MIGRATE')) { state.dcId = e.newDc; continue; }
         if (attempt < 4) { await new Promise((r) => setTimeout(r, 500 * (attempt + 1))); continue; }
         throw e;
@@ -625,11 +714,31 @@ class TelegramStorage {
   }
 
   // ---------- Backup do índice dentro do próprio canal ----------
+  // Com chave-mestra disponível, o índice viaja cifrado (AES-256-GCM). No envelope fica só
+  // o cofre (scrypt da senha) — o que permite pedir a senha num PC novo antes de ler o índice.
   async backupIndex(json) {
-    const buf = Buffer.from(JSON.stringify(json));
-    const envio = this.novoEnvio({ nome: INDEX_FILE_NAME, tamanho: buf.length });
+    if (!this.chave && json.meta && json.meta.cifra) { // jamais re-expor em claro um índice que já viveu cifrado
+      this.log('Vault locked: index snapshot postponed until the password is entered.');
+      return null;
+    }
+    let nome = INDEX_FILE_NAME;
+    let buf = Buffer.from(JSON.stringify(json));
+    if (this.chave) {
+      const iv = crypto.randomBytes(12);
+      const c = crypto.createCipheriv('aes-256-gcm', this.chave, iv);
+      const ct = Buffer.concat([c.update(buf), c.final()]);
+      buf = Buffer.from(JSON.stringify({
+        v: 2,
+        vault: (json.meta && json.meta.cifra) || null,
+        iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), blob: ct.toString('base64'),
+        pad: crypto.randomBytes(2048 + (crypto.randomBytes(2).readUInt16BE(0) % 65536)).toString('base64'),
+      }));
+      nome = INDEX_FILE_CIFRADO;
+      this.log('Index backup is encrypted (AES-256-GCM, master key).');
+    }
+    const envio = this.novoEnvio({ nome, tamanho: buf.length });
     for (let o = 0; o < buf.length; o += UP_PARTE) await envio.escrever(buf.subarray(o, o + UP_PARTE));
-    const { msgId } = await envio.concluir(`${CHANNEL_MARK} index rev ${json.rev}`);
+    const { msgId } = await envio.concluir(this.chave ? '' : `${CHANNEL_MARK} index rev ${json.rev}`);
     // Every pin move leaves a service notice in the channel (MessageActionPinMessage): it
     // counts toward the same message-slot ceiling as the file parts, and an idle app re-pins
     // its snapshot every minute or two — one production channel accumulated 1027 of them.
@@ -651,7 +760,8 @@ class TelegramStorage {
       let best = null;
       for (const m of msgs || []) {
         const name = m.media?.document?.attributes?.find((a) => a.fileName)?.fileName;
-        if (name !== INDEX_FILE_NAME) continue;
+        if (name !== INDEX_FILE_NAME && name !== INDEX_FILE_CIFRADO && name !== INDEX_FILE_CIFRADO_V1) continue;
+        m._indexName = name;
         if (!best || m.id > best.id) best = m;
       }
       return best;
@@ -663,6 +773,14 @@ class TelegramStorage {
     if (conhecido && best.id <= conhecido) return { msgId: best.id, igual: true };
     const buf = await this.floodWait.run('upload.GetFile(index)', () => this.client.downloadMedia(best, {}));
     const data = JSON.parse(Buffer.from(buf).toString('utf8'));
+    if (best._indexName === INDEX_FILE_CIFRADO || best._indexName === INDEX_FILE_CIFRADO_V1) {
+      if (!this.chave) return { msgId: best.id, cifrado: true, vault: data.vault || null };
+      try {
+        const d = crypto.createDecipheriv('aes-256-gcm', this.chave, Buffer.from(data.iv, 'base64'));
+        d.setAuthTag(Buffer.from(data.tag, 'base64'));
+        return { msgId: best.id, data: JSON.parse(Buffer.concat([d.update(Buffer.from(data.blob, 'base64')), d.final()]).toString('utf8')) };
+      } catch { return { msgId: best.id, cifrado: true, vault: data.vault || null }; }
+    }
     return { msgId: best.id, data };
   }
 
@@ -744,4 +862,4 @@ async function validarChave(apiId, apiHash) {
   }
 }
 
-module.exports = { regiaoIconesPE, infoMidia, TelegramStorage, validarChave, CHANNEL_TITLE, INDEX_FILE_NAME };
+module.exports = { regiaoIconesPE, infoMidia, TelegramStorage, validarChave, CHANNEL_TITLE, CHANNEL_MARK, ANON_MARK, INDEX_FILE_NAME, INDEX_FILE_CIFRADO };

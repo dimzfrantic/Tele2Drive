@@ -8,6 +8,9 @@ const path = require('path');
 const crypto = require('crypto');
 const assert = require('assert');
 const { IndexStore } = require('../src/index-store');
+// The default must be asserted without an ambient TELEDRIVE_PART_MB (the knob
+// added in a423914), so the env is cleared before webdav is loaded.
+delete process.env.TELEDRIVE_PART_MB;
 const { DriveServer, PART_SIZE } = require('../src/webdav');
 
 class FakeStorage {

@@ -7,7 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { norm, parentOf, baseOf, tagParte: tagMsg } = require('./index-store');
 
-const PART_SIZE = 1900 * 1024 * 1024; // abaixo do limite de 2 GB por arquivo do Telegram
+const PART_SIZE = (parseInt(process.env.TELEDRIVE_PART_MB, 10) || 1900) * 1024 * 1024; // fati o upload em mensagens do Telegram; ajustavel via env, default historico 1900 MB
 const FAKE_TOTAL = 1024 ** 5; // 1 PB: o Windows mostra a unidade como "infinita"
 
 const esc = (s) => String(s).replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
@@ -371,9 +371,17 @@ class DriveServer {
     const total = cl !== undefined && /^\d+$/.test(cl) ? Number(cl) : null;
     const nPartes = total !== null ? Math.max(1, Math.ceil(total / this.partSize)) : null;
     const chave = this.ganchos.chaveCifra ? this.ganchos.chaveCifra() : null;
+    // o cofre existe no indice, mas a chave nao esta nesta maquina: um PUT em texto
+    // aberto entregaria nome E conteudo -- melhor um 403 honesto, como ja acontece na leitura
+    if (this.ganchos.cofreBloqueado && this.ganchos.cofreBloqueado()) {
+      this.log('Upload refused (vault locked):', p);
+      req.resume();
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
+      return res.end('Vault locked: enter the encryption password to upload');
+    }
     // A new copy of a file that failed before: drop the old failure entry from Transfers.
     for (const [fid, f] of this.falhas) if (f.name === name) this.falhas.delete(fid);
-    const parts = [];
+    let parts = [];
     const t = this._track('enviando', name, total || 0);
     t.path = p;
     let ref = null, envio = null, noEnvio = 0, enviadoAntes = 0;
@@ -393,14 +401,18 @@ class DriveServer {
         const i = parts.length;
         const tam = total !== null ? Math.min(this.partSize, total - i * this.partSize) : null;
         const multi = nPartes === null ? null : nPartes > 1;
-        const nomeTg = chave ? `${crypto.randomBytes(8).toString('hex')}.tdc` : (multi || (multi === null && i > 0) ? `${name}.parte${String(i + 1).padStart(3, '0')}` : name);
+        const EXT = ['jpg', 'png', 'webp', 'mp4', 'webm', 'm4a', 'pdf', 'zip', 'dat', 'bin'];
+        const nomeTg = chave ? `${crypto.randomBytes(8).toString('hex')}.${EXT[crypto.randomBytes(1)[0] % EXT.length]}` : (multi || (multi === null && i > 0) ? `${name}.parte${String(i + 1).padStart(3, '0')}` : name);
         envio = this.storage.novoEnvio({ nome: nomeTg, tamanho: tam, ref, cifrar: chave, onProgress: (n) => { t.done = enviadoAntes + n; if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); } } });
         noEnvio = 0;
         parteInicio = Date.now();
       };
       const fechar = async () => {
         const i = parts.length;
-        const caption = chave ? '🔒 Tele2Drive (encrypted file)' : `📁 ${p}${nPartes > 1 || (nPartes === null && i > 0) ? ` (part ${i + 1}${nPartes ? '/' + nPartes : ''})` : ''}`;
+        // encrypted: bare 🔒 caption marker (no path, no product name). The import watcher
+        // (pastas.js) skips these; without the marker there is a race — chunks reach the
+        // channel before the index entry exists, and the watcher would import them as orphans.
+        const caption = chave ? '🔒' : `📁 ${p}${nPartes > 1 || (nPartes === null && i > 0) ? ` (part ${i + 1}${nPartes ? '/' + nPartes : ''})` : ''}`;
         const r = await envio.concluir(caption);
         enviadoAntes += r.size;
         const x = ref ? { msgId: r.msgId, size: r.size, chat: ref, dono: true } : { msgId: r.msgId, size: r.size };

@@ -8,6 +8,7 @@ const { Engine } = require('../src/engine');
 const { TelegramStorage } = require('../src/telegram');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tdlogin-'));
+process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {

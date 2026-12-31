@@ -265,4 +265,9 @@ class IndexStore {
   }
 }
 
-module.exports = { IndexStore, norm, keyOf, parentOf, baseOf, tagParte };
+// Standard OS trash folder paths. These are shell folders: they never get their
+// own Telegram channel (see ehLixo usage in pastas.js).
+const LIXO = /^\/(\.Trash-\d+|\.Trash|\.Trashes|\.localtrash)(\/|$)/i;
+const ehLixo = (p) => LIXO.test(norm(p));
+
+module.exports = { IndexStore, norm, keyOf, parentOf, baseOf, tagParte, ehLixo };

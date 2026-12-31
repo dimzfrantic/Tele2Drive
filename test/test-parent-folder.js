@@ -11,6 +11,7 @@ const { IndexStore } = require('../src/index-store');
 const { DriveServer } = require('../src/webdav');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tdparent-'));
+process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} });
 
 class FakeTG {
   constructor() { this.msgs = new Map(); this.n = 1; }

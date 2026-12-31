@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('crypto');
 // Pastas = canais privados.
 //  - Cada pasta criada na raiz da unidade (menos \Telegram) ganha um canal privado com o mesmo nome;
 //    os arquivos dessa pasta (e subpastas) vão para esse canal.
@@ -9,7 +10,7 @@
 //    (proteção contra perda). Dá para trazer de volta na aba Sincronizar.
 // Tudo fica no índice (meta.pastas), então os outros computadores recebem junto.
 const path = require('path');
-const { keyOf, parentOf, baseOf, norm } = require('./index-store');
+const { keyOf, parentOf, baseOf, norm, ehLixo } = require('./index-store');
 const { nomeSeguro, chaveDaParte, PASTA_RAIZ } = require('./sync');
 
 const ESPERA_LEGENDA = 10 * 60 * 1000; // arquivos enviados pela unidade de outro PC: espera o índice dele chegar
@@ -34,6 +35,18 @@ class Pastas {
 
   mapa() { const m = this.index.meta; if (!m.pastas || typeof m.pastas !== 'object') m.pastas = {}; return m.pastas; }
 
+  /**
+   * Registry token -> human path (meta.nomesPastas). Under encryption the folder
+   * name lives only in the folder entry; if a merge or an index rollback loses
+   * that entry, detectar() would bring the folder back as a hex token. The
+   * registry survives the loss of the entry.
+   */
+  _registrar(e) {
+    if (!this.tg.chave || !e || !e.title || !e.path) return;
+    const r = (this.index.meta.nomesPastas = this.index.meta.nomesPastas || {});
+    if (r[e.title] !== e.path) { r[e.title] = e.path; this.index.changed(); }
+  }
+
   /** Pasta da raiz que contém p ("/Fotos/2024/a.jpg" -> "/Fotos"); null para a raiz e para \Telegram. */
   topo(p) {
     const n = norm(p);
@@ -50,7 +63,7 @@ class Pastas {
   /** Canal onde guardar um arquivo novo em p (null = canal principal do TeleDisco). Cria o canal se precisar. */
   async canalPara(p) {
     const top = this.topo(p);
-    if (!top || norm(p) === top) return null;
+    if (!top || norm(p) === top || ehLixo(top)) return null;
     const node = this.index.get(top);
     if (!node || node.type !== 'dir') return null;
     const e = this.entrada(top);
@@ -59,6 +72,7 @@ class Pastas {
   }
 
   _criar(top) {
+    if (ehLixo(top)) return null; // trash is a system folder: no channel for it
     const k = keyOf(top);
     if (this._criando.has(k)) return this._criando.get(k);
     const pr = (async () => {
@@ -67,13 +81,19 @@ class Pastas {
         antiga.off = false; antiga.at = Date.now(); antiga.lastId = 0;
         this.index.changed();
         this.log(`Folder "${baseOf(top)}" linked again to channel "${antiga.title}".`);
+        this._registrar(antiga);
         return antiga;
       }
-      const titulo = this.tg.chave ? `${baseOf(top)}~${this._devTag()}` : baseOf(top);
+      // with encryption active (or a vault that exists but is locked) the
+      // channel is born nameless: a random hex token carrying the stable
+      // creator tag — which machine made it, without saying what it holds
+      const anon = this.tg.chave || (this.index.meta && this.index.meta.cifra);
+      const titulo = anon ? `${crypto.randomBytes(6).toString('hex')}~${this._devTag()}` : baseOf(top);
       const ref = await this.tg.criarCanal(titulo);
       const e = { path: top, title: titulo, ref, lastId: 0, at: Date.now() };
       this.mapa()[k] = e;
       this.index.changed();
+      this._registrar(e);
       this.log(`Private channel "${titulo}" created for folder ${top}.`);
       return e;
     })().finally(() => this._criando.delete(k));
@@ -82,7 +102,7 @@ class Pastas {
   }
 
   // ---------- ganchos da unidade (webdav) ----------
-  aoCriarPasta(p) { const t = this.topo(p); if (t) { this.pendentes.add(t); this._agendar(); } }
+  aoCriarPasta(p) { const t = this.topo(p); if (t && !ehLixo(t)) { this.pendentes.add(t); this._agendar(); } }
 
   /** Stable 4-hex machine tag, minted once per index (shared with every machine that
    *  syncs this index, so they agree on which channels were created from where). */
@@ -98,10 +118,11 @@ class Pastas {
     if (!copia && e && norm(from) === deTop) {
       if (paraTop && norm(to) === paraTop) { // pasta da raiz renomeada -> renomeia o canal
         delete this.mapa()[keyOf(deTop)];
-        e.path = paraTop; e.title = baseOf(paraTop) + (this.tg.chave ? '~' + this._devTag() : ''); e.at = Date.now();
+        e.path = paraTop; if (!this.tg.chave && !(this.index.meta && this.index.meta.cifra)) e.title = baseOf(paraTop); e.at = Date.now();
         this.mapa()[keyOf(paraTop)] = e;
         this.index.changed();
-        if (!e.off) this.tg.renomearCanal(e.ref, e.title).then(() => this.log(`Channel renamed to "${e.title}".`)).catch((x) => this.log('Could not rename the channel:', x.errorMessage || x.message));
+        this._registrar(e);
+        if (!e.off && !this.tg.chave && !(this.index.meta && this.index.meta.cifra)) this.tg.renomearCanal(e.ref, e.title).then(() => this.log(`Channel renamed to "${e.title}".`)).catch((x) => this.log('Could not rename the channel:', x.errorMessage || x.message));
         return;
       }
       // a pasta deixou de ser da raiz: o canal fica guardado (desligado)
@@ -178,8 +199,9 @@ class Pastas {
       const node = this.index.get(top);
       if (!node || node.type !== 'dir') continue;
       const entry = this.entrada(top);
-      const ref = entry && !entry.off ? entry.ref : (await this._criar(top)).ref;
-      const completo = await this.realocar(top, ref);
+      const criada = entry && !entry.off ? entry : await this._criar(top);
+      if (!criada) continue; // shell folder without a channel (trash)
+      const completo = await this.realocar(top, criada.ref);
       if (!completo) this.pendentes.add(top);
     }
 
@@ -284,17 +306,19 @@ class Pastas {
     const canais = await this.tg.meusCanais();
     const chats = this.index.meta.sync?.chats || {};
     const vistos = new Set();
+    for (const e of Object.values(this.mapa())) this._registrar(e); // cheap registry self-healing every cycle
     const usados = this._canaisDePartes(); // canais que já guardam partes: nunca são "pasta nova"
     for (const c of canais) {
       vistos.add(String(c.id));
       const e = this.porCanal(c.id);
       if (e) {
-        // Папка-призрак: канал хранит части файлов другого пути, а его запись показывает
-        // пустой каталог рядом с настоящим. Через монтирование такую папку удалять нельзя:
-        // DELETE канала унёс бы и части. Снимаем запись на месте — каталог под tombstone,
-        // канал остаётся. Слияние возвращает запись из облачного снимка (pastas мержатся
-        // объединением по каналу, удаления в них нет), поэтому heal идемпотентен и на каждой
-        // машине; непустая папка не трогается никогда.
+        // Ghost folder: the channel stores parts of files that belong to another path,
+        // while its own record shows an empty catalog next to the real one. Deleting it
+        // through the mount would take the parts down with it (DELETE kills the channel),
+        // so we just drop the record: the catalog becomes a tombstone, the channel stays.
+        // The merge brings the record back from the cloud snapshot (folders merge by
+        // union, no deletes), so this heal is idempotent and runs on every machine; a
+        // non-empty folder is never touched.
         const partes = usados.get(String(c.id));
         if (!e.off && keyOf(e.path) !== '/' && partes && !partes.has(keyOf(e.path)) &&
             this.index.list(e.path).length === 0) {
@@ -310,6 +334,12 @@ class Pastas {
           continue;
         }
         if (e.off || c.title === e.title) continue;
+        const lembrada = this.tg.chave && (this.index.meta.nomesPastas || {})[c.title];
+        if (lembrada && keyOf(lembrada) === keyOf(e.path)) { // renamed with the cipher on: the channel title is a token, the name is ours
+          e.title = c.title; e.at = Date.now();
+          this.index.changed(); this._registrar(e);
+          continue;
+        }
         const novo = '/' + nomeSeguro(String(c.title).replace(DEVTAG, ''), 'Channel');
         if (keyOf(novo) !== keyOf(e.path) && !this.index.get(novo) && this.index.get(e.path)) {
           this.index.move(e.path, novo);
@@ -323,23 +353,31 @@ class Pastas {
         continue;
       }
       if (chats['c' + c.id] && chats['c' + c.id].on) continue; // já vem pela aba Sincronizar (\Telegram)
-      let p = '/' + nomeSeguro(String(c.title).replace(DEVTAG, ''), 'Channel');
-      const dePartes = usados.get(String(c.id)); // caminhos cujas partes já vivem neste canal
-      if (dePartes && !dePartes.has(keyOf(p))) { // contêiner de outra pasta: criar uma pasta aqui seria um duplicado-fantasma
-        if (!this._avisados) this._avisados = new Set();
-        if (!this._avisados.has(String(c.id))) {
-          this._avisados.add(String(c.id));
-          this.log(`Channel "${c.title}" stores parts of ${[...dePartes].join(', ')}: keeping it internal, not a folder.`);
+      // under encryption the channel title is a token; if the registry remembers the
+      // human name for that token, the folder comes back with it, not with the token hex
+      const lembrada = this.tg.chave && (this.index.meta.nomesPastas || {})[c.title];
+      let p = lembrada && /^\/[^/]+$/.test(lembrada) && !this.entrada(lembrada) &&
+        !(this.index.get(lembrada) && this.index.get(lembrada).type !== 'dir') ? lembrada : null;
+      if (!p) {
+        p = '/' + nomeSeguro(String(c.title).replace(DEVTAG, ''), 'Channel');
+        const dePartes = usados.get(String(c.id)); // caminhos cujas partes já vivem neste canal
+        if (dePartes && !dePartes.has(keyOf(p))) { // contêiner de outra pasta: criar uma pasta aqui seria um duplicado-fantasma
+          if (!this._avisados) this._avisados = new Set();
+          if (!this._avisados.has(String(c.id))) {
+            this._avisados.add(String(c.id));
+            this.log(`Channel "${c.title}" stores parts of ${[...dePartes].join(', ')}: keeping it internal, not a folder.`);
+          }
+          continue;
         }
-        continue;
+        const existente = this.index.get(p);
+        if (existente && existente.type !== 'dir') continue;
+        const ocupada = this.entrada(p);
+        if (ocupada && !ocupada.off) { p = p + ' (channel)'; if (this.index.get(p) || this.entrada(p)) continue; }
       }
-      const existente = this.index.get(p);
-      if (existente && existente.type !== 'dir') continue;
-      const ocupada = this.entrada(p);
-      if (ocupada && !ocupada.off) { p = p + ' (channel)'; if (this.index.get(p) || this.entrada(p)) continue; }
       this.index.mkdirp(p, true);
       this.mapa()[keyOf(p)] = { path: this.index.get(p).path, title: c.title, ref: { type: 'channel', id: String(c.id), hash: String(c.hash) }, lastId: 0, at: Date.now() };
       this.index.changed();
+      this._registrar(this.mapa()[keyOf(p)]);
       this.log(`Private channel "${c.title}" found: it became the folder ${p} in the drive.`);
     }
     // canais apagados no Telegram -> a entrada sai da lista de pastas (não há nada para trazer de volta).
@@ -375,10 +413,10 @@ class Pastas {
         if (!info || conhecidas.has(ck + ':' + msg.id)) continue;
         const legenda = String(msg.message || '');
         let destino = `${e.path}/${nomeSeguro(info.name, 'file_' + msg.id)}`;
-        if (legenda.startsWith('🔒 ')) continue; // arquivo cifrado enviado pela unidade: só o índice sabe o nome
+        if (legenda === '🔒' || legenda.startsWith('🔒 ')) continue; // arquivo cifrado enviado pela unidade: só o índice sabe o nome
         if (legenda.startsWith('📁 ')) {
           // enviado pela unidade (talvez em outro PC): espera o índice de lá; depois recupera no caminho original
-          if (/\(parte \d+(\/\d+)?\)$/.test(legenda)) continue;
+          if (/\((parte|part) \d+(\/\d+)?\)$/.test(legenda)) continue; // webdav escreve "(part i/n)", legado usava "(parte N)"
           if (Date.now() - msg.date * 1000 < ESPERA_LEGENDA) { menorAdiado = Math.min(menorAdiado, msg.id); continue; }
           const orig = norm(legenda.slice(2).trim());
           const rel = orig.split('/').slice(2).join('/');
@@ -461,6 +499,7 @@ class Pastas {
     this.index.clearTombstonesPrefix(p);
     this.index.mkdirp(p, true);
     this.index.changed();
+    this._registrar(e);
     return e;
   }
 

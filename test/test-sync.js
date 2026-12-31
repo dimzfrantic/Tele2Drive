@@ -12,6 +12,7 @@ const { Api } = require('telegram');
 const { infoMidia, TelegramStorage, INDEX_FILE_NAME } = require('../src/telegram');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tdsync-'));
+process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} });
 
 // mensagens falsas da conversa "Mensagens Salvas"
 const msgs = [
