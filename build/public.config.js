@@ -9,7 +9,7 @@ module.exports = {
   ...base,
   appId: 'com.dimzfrantic.tele2drive.public',
   // baked into the packaged package.json; main.js uses it to pick a separate data folder
-  extraMetadata: { variant: 'public' },
+  extraMetadata: { variant: 'public', desktopName: 'Tele2Drive-Public' },
   productName: 'Tele2Drive Public',
   files: [
     ...base.files,
@@ -26,7 +26,13 @@ module.exports = {
   },
   linux: {
     ...base.linux,
+    executableName: 'tele2drive-public',
     artifactName: 'Tele2Drive-Public-${version}-${arch}.${ext}',
+  },
+  // own package name, or installing one build would replace the other
+  deb: {
+    ...base.deb,
+    packageName: 'tele2drive-public',
   },
   directories: {
     ...base.directories,

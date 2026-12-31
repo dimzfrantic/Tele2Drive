@@ -55,7 +55,107 @@ your PC", click **More info › Run anyway** (the program has no paid code-signi
 
 macOS on Apple Silicon can mount the same drive as a Finder folder. Build it with `npm run dist:mac` after placing the macOS rclone binary at `vendor/rclone`. The Mac build is unsigned: on first open, allow it once in System Settings › Privacy & Security. macFUSE is not required.
 
-Linux can mount the same drive as a folder, usually `~/Tele2Drive`. Build it with `npm run dist:linux` after placing the Linux rclone binary at `vendor/rclone`. FUSE must be available (`fuse3` on current Mint and Ubuntu).
+Linux mounts the same drive as a folder, `~/Tele2Drive`. See [Linux](#linux).
+
+## Linux
+
+For 64-bit PCs (`x64`) and `arm64`. Every change is built and tested automatically: the `.deb` is
+installed, mounted and started on Ubuntu 22.04, Ubuntu 24.04 and Debian 12. Other current
+distributions with FUSE 3 should work too. There are no Linux files on the Releases page yet:
+[build the packages](#build-the-linux-packages), or take them from the latest successful run under
+the repository's *Actions* tab.
+
+The commands below use the public x64 build. The personal build has no `Public` or `-public` in its
+names.
+
+### Install
+
+**Debian, Ubuntu, Mint (`.deb`)** - brings in everything it needs, including `fuse3`:
+
+```bash
+sudo apt install ./Tele2Drive-Public-0.11.3-amd64.deb
+tele2drive-public
+```
+
+**AppImage** - nothing to install, but FUSE has to be there already:
+
+```bash
+sudo apt install fuse3
+chmod +x Tele2Drive-Public-0.11.3-x86_64.AppImage
+./Tele2Drive-Public-0.11.3-x86_64.AppImage
+```
+
+**tar.gz** - unpack it anywhere and run `./tele2drive-public` inside. It needs `fuse3` and the usual
+desktop libraries (GTK 3, NSS, ALSA).
+
+### First start
+
+Sign in with the QR code or your phone number (the public build first asks for your
+[app key](#telegram-app-key-api_id--api_hash)). The drive then shows up in `~/Tele2Drive`. Closing
+the window leaves the app running in the background. On desktops without a tray, such as plain
+GNOME, start Tele2Drive again to bring the window back.
+
+### How the folder behaves
+
+- It has to be empty before mounting. Tele2Drive never mounts over your files.
+- Only your user can open it. The app does not use FUSE's `allow_other`, so `/etc/fuse.conf` needs
+  no changes. Other users, `sudo` and system services cannot read the drive.
+- Unmounting, or quitting, first waits up to 15 seconds for files you just saved to be sent.
+- After a crash the next start removes the dead mount by itself. It does not touch mounts made by
+  other programs. To clean up by hand: `fusermount3 -uz ~/Tele2Drive`.
+- Names do not distinguish upper and lower case, as on Windows: `A.txt` and `a.txt` are the same file.
+
+### Where things are kept
+
+| What | Folder |
+|---|---|
+| Settings and login | `~/.config/tele2drive` |
+| Index and log (`registro.log`) | `~/.local/share/tele2drive` |
+| Caches | `~/.cache/tele2drive` |
+
+`XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` are respected. The public build uses
+`tele2drive-public` instead. If you already used an older version, everything stays in
+`~/.config/tele2drive/dados`.
+
+### How the login is protected
+
+The login is encrypted with the desktop keyring (GNOME Keyring or KDE Wallet). Without one, it is
+encrypted with a key file that only your user can read, `chave-local.bin`, next to the settings.
+That is weaker: whoever copies the whole folder can use your login. The log says when this happens.
+
+### Problems
+
+| Message or symptom | What to do |
+|---|---|
+| *FUSE is not available* | `sudo apt install fuse3`. If `/dev/fuse` is still missing: `sudo modprobe fuse` |
+| *The folder is not empty* | Move the files out of `~/Tele2Drive` |
+| *already in use by another mount* | Another program, or another Tele2Drive build, uses the folder. Close it first |
+| *saved login is locked* | Unlock your keyring and start the app again, or sign in again |
+| *SUID sandbox helper* error from the tar.gz | Your system blocks unprivileged sandboxes (Ubuntu 24.04 does). Use the `.deb`, which sets this up. The AppImage starts there, but without the sandbox |
+
+### Uninstall
+
+```bash
+sudo apt remove tele2drive-public   # deb; for the AppImage, just delete the file
+rm -f ~/.config/autostart/tele2drive-public.desktop
+```
+
+This keeps your settings and login. To delete those as well, remove the three folders above. Your
+files stay in your Telegram channel.
+
+### Build the Linux packages
+
+Needs Node.js 22 and `unzip`.
+
+```bash
+npm ci
+npm run fetch:rclone:linux        # official rclone, pinned version, SHA-256 checked
+npm test                          # includes real mounts when FUSE is available
+npm run dist:linux:public         # AppImage, deb and tar.gz in dist-public/
+node build/verify-linux.js --public   # opens the packages and mounts with each of them
+```
+
+`npm run dist:linux` makes the personal build in `dist/` instead.
 
 ## Features
 
@@ -184,7 +284,7 @@ Windows mode, limited to 50 MB per file.
 
 ## Build from source
 
-Requires **Node.js 20+** and Windows.
+Requires **Node.js 20+** and Windows. For Linux, see [Build the Linux packages](#build-the-linux-packages).
 
 ```bash
 git clone https://github.com/dimzfrantic/tele2drive.git
@@ -293,11 +393,12 @@ npm run cli -- storages                           # same via npm
   and the referenced parts stay.
 - **Session format:** the CLI reads `config.json` without Electron, so it supports only the
   `l1:` session format (Linux service: key from a systemd credential or `chave-local.bin`).
-  On Windows the session is encrypted with Electron safeStorage
-  (DPAPI) and cannot be opened by this tool — use the app there.
+  On Windows (DPAPI) and on Linux desktops with a keyring the session is encrypted with Electron
+  safeStorage and cannot be opened by this tool — use the app there.
 - **API keys:** taken from the embedded `chave-api.dat`; if your build has none, pass
-  `--api '{"apiId":12345,"apiHash":"..."}'`. `--data DIR` overrides the app data directory
-  (default `~/.config/tele2drive/dados`, or `$T2D_DATA`).
+  `--api '{"apiId":12345,"apiHash":"..."}'`. `--data DIR` (or `$T2D_DATA`) is one folder
+  with both `config.json` and `indice.json`. By default the tool looks where the app keeps them on
+  [Linux](#where-things-are-kept).
 - Collection channels are recognized by the `#teledisco-v1` mark in their about text, plus the
   `#t2d-v2` mark that anonymous mode (master key active) uses instead.
 

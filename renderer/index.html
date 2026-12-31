@@ -168,9 +168,9 @@
     <h1>Options</h1>
     <div class="cartao">
       <label class="chave"><input type="checkbox" id="optAutoMount"> Mount the drive automatically on startup</label>
-      <label class="chave"><input type="checkbox" id="optAutoStart"> Start with Windows (minimized to the tray)</label>
+      <label class="chave"><input type="checkbox" id="optAutoStart"> <span id="txtAutoStart">Start with Windows (minimized to the tray)</span></label>
       <label>Drive name (shown in File Explorer)<input id="optDriveName" type="text" maxlength="32" placeholder="Tele2Drive"></label>
-      <p class="dica">Saving a new name remounts the drive. It does not rename the Telegram channel. Needs WinFsp.</p>
+      <p class="dica" id="dicaDriveName">Saving a new name remounts the drive. It does not rename the Telegram channel. Needs WinFsp.</p>
       <h2>How copies go to Telegram</h2>
       <label class="chave opcao"><input type="radio" name="modoEnvio" value="direto"><span><b>Direct upload (recommended)</b><br><small>The file goes straight to Telegram while you copy. A short local cache is used only when a program opens a file for reading and writing. The copy window moves at the real upload pace, so it can take longer.</small></span></label>
       <label class="chave opcao"><input type="radio" name="modoEnvio" value="cache"><span><b>With disk cache</b><br><small>The copy finishes fast and the upload continues in the background. It also lets you edit files right on the drive (Word, Excel). It uses space in the cache folder. The file appears in Explorer before it reaches Telegram: keep the original until it leaves the Transfers list.</small></span></label>
@@ -184,7 +184,7 @@
       </select></label>
       <p class="dica" id="infoPrevias"></p>
       <h2>Cache folder</h2>
-      <p class="dica">To avoid filling drive C:, put the cache on another drive (e.g. D:).</p>
+      <p class="dica" id="dicaPastaCache">To avoid filling drive C:, put the cache on another drive (e.g. D:).</p>
       <p class="dica caminho" id="infoPastaCache"></p>
       <div class="acoes"><button class="sec" id="btPastaCache">Choose another folder...</button><button class="sec" id="btPastaPadrao">Use the default folder</button></div>
       <h2>Icons and thumbnails</h2>

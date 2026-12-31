@@ -108,6 +108,9 @@ function render(s) {
   $('nUso').textContent = fmt(s.stats.bytes);
   $('nModo').textContent = m ? (m.mode === 'nfs' ? 'Finder' : m.mode === 'rclone' ? 'Full' : 'Native') : '—';
   if (s.platform === 'linux') {
+    $('txtAutoStart').textContent = 'Start when I sign in (window hidden)';
+    $('dicaDriveName').textContent = 'The name shown in this window. The folder keeps its own name. It does not rename the Telegram channel.';
+    $('dicaPastaCache').textContent = 'To avoid filling your home folder, put the cache on another disk.';
     const falta = !s.winfsp
       ? '<b>FUSE</b> is missing (/dev/fuse or fusermount3 not found). Install <code>fuse3</code> (e.g. <code>sudo apt install fuse3</code>) to mount the drive.'
       : !s.rclone

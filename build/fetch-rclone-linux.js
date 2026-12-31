@@ -1,108 +1,86 @@
 'use strict';
-// Downloads the official Linux rclone binary into vendor/rclone and verifies its SHA-256 checksum.
+// Downloads the official Linux rclone binary into vendor/rclone.
+//   node build/fetch-rclone-linux.js [--arch x64|arm64]
+// The version and its SHA-256 are pinned in build/rclone-linux.js, so every build ships the same
+// binary. The hash is also compared with the official SHA256SUMS file. An existing vendor/rclone
+// is only replaced after every check passed.
 const crypto = require('crypto');
-const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { VERSION, SHA256, ARCH, elfArch } = require('./rclone-linux');
 
-const archMap = { x64: 'amd64', arm64: 'arm64' };
-const arch = archMap[process.arch];
-if (!arch) {
-  console.error(`Unsupported architecture: ${process.arch}`);
-  process.exit(1);
-}
-
-const baseUrl = 'https://downloads.rclone.org';
+const BASE_URL = 'https://downloads.rclone.org';
 const vendorDir = path.join(__dirname, '..', 'vendor');
 const outBin = path.join(vendorDir, 'rclone');
 
-function fetchText(targetUrl) {
-  return new Promise((resolve, reject) => {
-    https.get(targetUrl, (res) => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        return fetchText(res.headers.location).then(resolve, reject);
-      }
-      if (res.statusCode !== 200) {
-        return reject(new Error(`HTTP ${res.statusCode} for ${targetUrl}`));
-      }
-      const chunks = [];
-      res.on('data', (c) => chunks.push(c));
-      res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-      res.on('error', reject);
-    }).on('error', reject);
-  });
+async function get(url) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(5 * 60 * 1000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return Buffer.from(await r.arrayBuffer());
+    } catch (e) {
+      if (attempt === 3) throw new Error(`Could not download ${url}: ${e.message}`);
+      console.log(`Attempt ${attempt} failed (${e.message}). Trying again...`);
+      await new Promise((r) => setTimeout(r, attempt * 2000));
+    }
+  }
 }
 
-function download(targetUrl, dest) {
-  return new Promise((resolve, reject) => {
-    https.get(targetUrl, (res) => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        return download(res.headers.location, dest).then(resolve, reject);
-      }
-      if (res.statusCode !== 200) {
-        return reject(new Error(`HTTP ${res.statusCode} for ${targetUrl}`));
-      }
-      const file = fs.createWriteStream(dest);
-      res.pipe(file);
-      file.on('finish', () => file.close(resolve));
-      file.on('error', reject);
-    }).on('error', reject);
-  });
+/** The hash the official manifest lists for a file. */
+function manifestHash(sums, fileName) {
+  for (const line of sums.split(/\r?\n/)) {
+    const [hash, name] = line.trim().split(/\s+/);
+    if (name === fileName && /^[a-f0-9]{64}$/i.test(hash)) return hash.toLowerCase();
+  }
+  throw new Error(`${fileName} is not listed in SHA256SUMS.`);
 }
 
-function sha256File(filePath) {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    const stream = fs.createReadStream(filePath);
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('end', () => resolve(hash.digest('hex').toLowerCase()));
-    stream.on('error', reject);
-  });
+function checkHash(data, fileName, pinned, manifest) {
+  if (manifest !== pinned) throw new Error(`SHA256SUMS lists ${manifest} for ${fileName}, but this project pins ${pinned}.`);
+  const actual = crypto.createHash('sha256').update(data).digest('hex');
+  if (actual !== pinned) throw new Error(`SHA-256 mismatch for ${fileName}: expected ${pinned}, got ${actual}`);
+  return actual;
 }
 
-(async () => {
+async function main() {
+  const i = process.argv.indexOf('--arch');
+  const wanted = i > 0 ? process.argv[i + 1] : process.arch;
+  const arch = ARCH[wanted];
+  if (!arch) throw new Error(`Unsupported architecture: ${wanted}. Use x64 or arm64.`);
+
+  const folder = `rclone-${VERSION}-linux-${arch}`;
+  const zipName = `${folder}.zip`;
+  console.log(`Downloading ${BASE_URL}/${VERSION}/${zipName}`);
+  const [sums, zip] = await Promise.all([get(`${BASE_URL}/${VERSION}/SHA256SUMS`), get(`${BASE_URL}/${VERSION}/${zipName}`)]);
+  console.log(`SHA-256 verified: ${checkHash(zip, zipName, SHA256[arch], manifestHash(sums.toString('utf8'), zipName))}`);
+
   fs.mkdirSync(vendorDir, { recursive: true });
-  const versionRaw = (await fetchText(`${baseUrl}/version.txt`)).trim();
-  const match = versionRaw.match(/v\d+\.\d+\.\d+/);
-  if (!match) throw new Error(`Unexpected version.txt response: ${versionRaw}`);
-  const version = match[0];
-
-  const zipName = `rclone-${version}-linux-${arch}.zip`;
-  const tmpZip = path.join(vendorDir, zipName);
-
-  console.log(`Fetching ${baseUrl}/${version}/SHA256SUMS...`);
-  const sums = await fetchText(`${baseUrl}/${version}/SHA256SUMS`);
-  const line = sums.split(/\r?\n/).find((l) => l.trim().endsWith(zipName));
-  if (!line) throw new Error(`Checksum entry for ${zipName} not found in SHA256SUMS.`);
-  const expected = line.trim().split(/\s+/)[0].toLowerCase();
-  if (!/^[a-f0-9]{64}$/.test(expected)) throw new Error(`Invalid SHA-256 entry: ${line}`);
-
-  console.log(`Downloading ${baseUrl}/${version}/${zipName}...`);
-  await download(`${baseUrl}/${version}/${zipName}`, tmpZip);
-
-  const actual = await sha256File(tmpZip);
-  if (actual !== expected) {
-    fs.rmSync(tmpZip, { force: true });
-    throw new Error(`SHA-256 mismatch for ${zipName}: expected ${expected}, got ${actual}`);
-  }
-  console.log(`SHA-256 verified: ${actual}`);
-
-  const tmpExtract = fs.mkdtempSync(path.join(vendorDir, '.rclone-tmp-'));
+  const tmp = fs.mkdtempSync(path.join(vendorDir, '.rclone-tmp-'));
   try {
-    execFileSync('unzip', ['-q', tmpZip, '-d', tmpExtract]);
-    const entries = fs.readdirSync(tmpExtract);
-    const dir = entries.find((e) => e.startsWith('rclone-'));
-    if (!dir) throw new Error('Extracted rclone directory not found.');
-    const srcBin = path.join(tmpExtract, dir, 'rclone');
-    fs.copyFileSync(srcBin, outBin);
-    fs.chmodSync(outBin, 0o755);
-    console.log(`Saved ${outBin}`);
+    const tmpZip = path.join(tmp, zipName);
+    const tmpBin = path.join(tmp, 'rclone');
+    fs.writeFileSync(tmpZip, zip);
+    try {
+      execFileSync('unzip', ['-q', '-j', tmpZip, `${folder}/rclone`, '-d', tmp]);
+    } catch (e) {
+      throw e.code === 'ENOENT' ? new Error('The "unzip" program is missing. Install it (e.g. sudo apt install unzip).') : e;
+    }
+    if (elfArch(tmpBin) !== arch) throw new Error(`The downloaded file is not a Linux ${arch} executable.`);
+    fs.chmodSync(tmpBin, 0o755);
+    if (process.platform === 'linux' && ARCH[process.arch] === arch) {
+      const [first] = execFileSync(tmpBin, ['version', '--config', '/dev/null'], { encoding: 'utf8' }).split('\n');
+      if (first.trim() !== `rclone ${VERSION}`) throw new Error(`Unexpected version: ${first}`);
+      console.log(`Runs: ${first.trim()}`);
+    }
+    fs.renameSync(tmpBin, outBin);
+    console.log(`Saved ${outBin} (${arch}, mode 755)`);
   } finally {
-    fs.rmSync(tmpZip, { force: true });
-    fs.rmSync(tmpExtract, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
-})().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+}
+
+module.exports = { manifestHash, checkHash };
+
+if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });

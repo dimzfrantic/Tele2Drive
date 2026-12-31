@@ -36,8 +36,9 @@ class Engine {
    * @param {(cfg:object)=>void} o.saveConfig  persiste config (segredos já cifrados pelo main)
    * @param {object} o.config   config atual {apiId, apiHash, session, channel, letter, cacheSizeGB, lastBackupMsgId}
    */
-  constructor({ dataDir, rclonePath, config, saveConfig, log, onState }) {
+  constructor({ dataDir, cacheRoot, rclonePath, config, saveConfig, log, onState }) {
     this.dataDir = dataDir;
+    this.cacheRoot = cacheRoot || dataDir; // Linux keeps caches apart (~/.cache)
     this.config = config || {};
     this.saveConfig = saveConfig || (() => {});
     this.logLines = [];
@@ -73,7 +74,7 @@ class Engine {
   }
 
   /** Onde ficam os caches (padrão: pasta de dados; a pessoa pode escolher outro disco em Opções). */
-  _pastaCache() { return this.config.pastaCache || this.dataDir; }
+  _pastaCache() { return this.config.pastaCache || this.cacheRoot; }
   _limitePrevias() { const mb = this.config.cachePreviasMB; return mb === undefined || mb === null ? 1024 : Math.max(0, Number(mb) || 0); }
 
   async refreshLetters() { this._letters = await freeLetters(this.mounter.letter); this._emit(); return this._letters; }

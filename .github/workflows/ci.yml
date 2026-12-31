@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    # Oldest Ubuntu LTS runner GitHub offers: packages built here also run on newer systems.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, os: ubuntu-22.04 }
+          - { arch: arm64, os: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fuse3 xvfb libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libxtst6 libsecret-1-0 libnotify4
+      - run: npm ci
+      - name: Fetch and verify rclone
+        run: npm run fetch:rclone:linux
+      - name: Tests (with real FUSE mounts)
+        run: npm test
+        env:
+          T2D_REQUIRE_FUSE: '1'
+      - name: Interface wiring
+        run: node build/check-wiring.js
+      # The public build: it never contains a Telegram app key.
+      - name: Build AppImage, deb and tar.gz
+        run: npm run dist:linux:public -- --publish never
+      - name: Check, mount and launch every package
+        run: xvfb-run -a node build/verify-linux.js --public --launch
+        env:
+          T2D_NO_SANDBOX: '1'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tele2drive-linux-${{ matrix.arch }}
+          path: |
+            dist-public/*.AppImage
+            dist-public/*.deb
+            dist-public/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  install:
+    # The .deb on clean systems: are its dependencies complete, also on newer releases?
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:22.04', 'ubuntu:24.04', 'debian:12']
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tele2drive-linux-x64
+          path: dist-public
+      - name: Install, mount, start and remove
+        run: >
+          docker run --rm --init --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined
+          -v "$PWD:/work" -w /work ${{ matrix.image }}
+          sh -c 'sh build/test-install-linux.sh dist-public/*.deb'
+
+  windows:
+    # Regression guard. The real drive test needs WinFsp and is not run here.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Tests (all but test-drive)
+        shell: bash
+        run: |
+          for t in $(node -p "require('./package.json').scripts.test.match(/test-[\w-]+/g).filter((t) => t !== 'test-drive').join(' ')"); do
+            echo "== $t"
+            node "test/$t.js"
+          done
+      - run: node build/check-wiring.js
+      - name: Package without installers
+        run: npx electron-builder --win dir --config build/public.config.js --publish never
