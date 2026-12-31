@@ -279,7 +279,8 @@ class Engine {
     this.saveConfig(this.config);
     this.log('Encryption password accepted: the encrypted files open on this computer now.');
     this._emit();
-    this.buscarMudancas().catch(() => {});
+    // backups were postponed while locked: once the remote index is merged, send what changed meanwhile
+    this.buscarMudancas().then(() => this._scheduleBackup()).catch(() => {});
     return this._cifraInfo();
   }
 
@@ -721,9 +722,12 @@ class Engine {
     if (this.server) return;
     this.token = crypto.randomBytes(24).toString('hex');
     const pa = this.pastas;
+    // Locked = the vault exists but its key is not on this machine. _cofreBloqueado alone misses the
+    // case where the stored key cannot be decrypted and the channel snapshot is the one we already know.
+    const bloqueado = () => this._cofreBloqueado || this._cifraInfo().precisaSenha;
     this.server = new DriveServer({
       index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(),
-      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), cofreBloqueado: () => this._cofreBloqueado, canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
+      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), cofreBloqueado: bloqueado, canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
     });
     await this.server.listen(0);
     this.log('Local server ready on port', this.server.port);
@@ -892,6 +896,9 @@ class Engine {
       const old = this.config.lastBackupMsgId;
       const json = this.index.toJSON();
       const id = await this.tg.backupIndex(json);
+      // Vault locked: nothing was sent. The previous snapshot is still the only copy in the channel, and
+      // this index is not a common base: recording it would make the next merge read local files as deleted.
+      if (!id) return;
       clearTimeout(this._backupTimer); this._backupTimer = null;
       this.config.lastBackupMsgId = id;
       this.saveConfig(this.config);
