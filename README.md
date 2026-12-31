@@ -5,13 +5,14 @@
 <h1 align="center">Tele2Drive</h1>
 
 <p align="center">
-  <b>Turn Telegram into an unlimited drive on Windows.</b><br>
-  A drive letter in File Explorer (e.g. <code>T:</code>) with everything stored in a private channel of your own Telegram account.
+  <b>Turn Telegram into an unlimited drive on Windows and Linux.</b><br>
+  A drive letter in File Explorer (e.g. <code>T:</code>), or a folder on Linux, with everything stored in a private channel of your own Telegram account.
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/version-0.11.3%20beta-2AABEE?style=for-the-badge" alt="Version 0.11.3 beta">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2B2B2B?style=for-the-badge&logo=windows" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/Linux-x64%20%7C%20arm64-2B2B2B?style=for-the-badge&logo=linux&logoColor=white" alt="Linux x64 and arm64">
   <img src="https://img.shields.io/badge/UI-English-3DFF9A?style=for-the-badge" alt="English UI">
 </p>
 
@@ -32,6 +33,7 @@
 
 Tele2Drive mounts Telegram as a **disk drive** on Windows. After signing in, a drive letter
 appears in File Explorer, just like a USB stick: you copy, open, rename and delete files normally.
+On Linux the drive is a folder in your home directory, `~/Tele2Drive`.
 Behind the scenes each file becomes a message in a private channel named **Tele2Drive**, created
 automatically in your own account.
 
@@ -55,29 +57,37 @@ your PC", click **More info › Run anyway** (the program has no paid code-signi
 
 macOS on Apple Silicon can mount the same drive as a Finder folder. Build it with `npm run dist:mac` after placing the macOS rclone binary at `vendor/rclone`. The Mac build is unsigned: on first open, allow it once in System Settings › Privacy & Security. macFUSE is not required.
 
-Linux mounts the same drive as a folder, `~/Tele2Drive`. See [Linux](#linux).
+Linux has a `.deb`, an AppImage and a tar.gz, though not on the Releases page yet. See [Linux](#linux) for how to get and install them.
 
 ## Linux
 
-For 64-bit PCs (`x64`) and `arm64`. Every change is built and tested automatically: the `.deb` is
-installed, mounted and started on Ubuntu 22.04, Ubuntu 24.04 and Debian 12. Other current
-distributions with FUSE 3 should work too. There are no Linux files on the Releases page yet:
-[build the packages](#build-the-linux-packages), or take them from the latest successful run under
-the repository's *Actions* tab.
+Tele2Drive runs on 64-bit PCs (`x64`) and on `arm64`. CI installs the `.deb` on Ubuntu 22.04,
+Ubuntu 24.04 and Debian 12, then mounts a drive and starts the app on each. Other current
+distributions with FUSE 3 should work too.
 
-The commands below use the public x64 build. The personal build has no `Public` or `-public` in its
-names.
+### Get the packages
+
+The Releases page has no Linux files yet. You can [build the packages](#build-the-linux-packages)
+yourself, or sign in to GitHub and download them from the latest successful run under the
+repository's *Actions* tab. GitHub keeps those for 14 days.
 
 ### Install
 
-**Debian, Ubuntu, Mint (`.deb`)** - brings in everything it needs, including `fuse3`:
+The file names below are for the public x64 build of version 0.11.3. The personal build leaves out
+`Public` and `-public`.
+
+#### Debian, Ubuntu and Mint (`.deb`)
+
+`apt` also installs what the app needs, including `fuse3`:
 
 ```bash
 sudo apt install ./Tele2Drive-Public-0.11.3-amd64.deb
 tele2drive-public
 ```
 
-**AppImage** - nothing to install, but FUSE has to be there already:
+#### AppImage
+
+The AppImage runs without being installed, but your system needs FUSE 3:
 
 ```bash
 sudo apt install fuse3
@@ -85,25 +95,29 @@ chmod +x Tele2Drive-Public-0.11.3-x86_64.AppImage
 ./Tele2Drive-Public-0.11.3-x86_64.AppImage
 ```
 
-**tar.gz** - unpack it anywhere and run `./tele2drive-public` inside. It needs `fuse3` and the usual
-desktop libraries (GTK 3, NSS, ALSA).
+#### tar.gz
+
+Unpack it anywhere and run `./tele2drive-public` from the unpacked folder. You need `fuse3` and the
+usual desktop libraries (GTK 3, NSS, ALSA).
 
 ### First start
 
-Sign in with the QR code or your phone number (the public build first asks for your
-[app key](#telegram-app-key-api_id--api_hash)). The drive then shows up in `~/Tele2Drive`. Closing
-the window leaves the app running in the background. On desktops without a tray, such as plain
-GNOME, start Tele2Drive again to bring the window back.
+The public build first asks for your [app key](#telegram-app-key-api_id--api_hash). After that, sign
+in with the QR code or your phone number, and the drive shows up in `~/Tele2Drive`.
+
+Closing the window leaves the app running in the background. If your desktop has no tray (plain
+GNOME, for example), start Tele2Drive again to bring the window back.
 
 ### How the folder behaves
 
-- It has to be empty before mounting. Tele2Drive never mounts over your files.
-- Only your user can open it. The app does not use FUSE's `allow_other`, so `/etc/fuse.conf` needs
-  no changes. Other users, `sudo` and system services cannot read the drive.
-- Unmounting, or quitting, first waits up to 15 seconds for files you just saved to be sent.
-- After a crash the next start removes the dead mount by itself. It does not touch mounts made by
-  other programs. To clean up by hand: `fusermount3 -uz ~/Tele2Drive`.
-- Names do not distinguish upper and lower case, as on Windows: `A.txt` and `a.txt` are the same file.
+- `~/Tele2Drive` has to be empty before the app mounts it, so your own files never end up hidden
+  under the drive.
+- Only your user can open the drive. Other users, `sudo` and system services cannot read it. The app
+  does not use FUSE's `allow_other`, so you can leave `/etc/fuse.conf` alone.
+- When you unmount or quit, the app waits up to 15 seconds for files you just saved to be sent.
+- If the app crashes, the next start removes its dead mount and leaves other programs' mounts alone.
+  You can also clean up by hand with `fusermount3 -uz ~/Tele2Drive`.
+- Upper and lower case count as the same name, as on Windows: `A.txt` and `a.txt` are one file.
 
 ### Where things are kept
 
@@ -113,15 +127,16 @@ GNOME, start Tele2Drive again to bring the window back.
 | Index and log (`registro.log`) | `~/.local/share/tele2drive` |
 | Caches | `~/.cache/tele2drive` |
 
-`XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` are respected. The public build uses
-`tele2drive-public` instead. If you already used an older version, everything stays in
-`~/.config/tele2drive/dados`.
+The public build uses `tele2drive-public` as the folder name. If you set `XDG_CONFIG_HOME`,
+`XDG_DATA_HOME` or `XDG_CACHE_HOME`, the app follows them. If you used an older version, everything
+stays where it was, in `~/.config/tele2drive/dados`.
 
 ### How the login is protected
 
-The login is encrypted with the desktop keyring (GNOME Keyring or KDE Wallet). Without one, it is
-encrypted with a key file that only your user can read, `chave-local.bin`, next to the settings.
-That is weaker: whoever copies the whole folder can use your login. The log says when this happens.
+The app encrypts your login with the desktop keyring (GNOME Keyring or KDE Wallet). If there is no
+keyring, it uses a key file next to the settings, `chave-local.bin`, which only your user can read.
+The key file is weaker protection, because anyone who copies the whole folder can use your login.
+The log says when the app falls back to it.
 
 ### Problems
 
@@ -140,12 +155,12 @@ sudo apt remove tele2drive-public   # deb; for the AppImage, just delete the fil
 rm -f ~/.config/autostart/tele2drive-public.desktop
 ```
 
-This keeps your settings and login. To delete those as well, remove the three folders above. Your
-files stay in your Telegram channel.
+Your settings and login stay on the computer until you delete the three folders listed under
+[Where things are kept](#where-things-are-kept). Your files stay in your Telegram channel.
 
 ### Build the Linux packages
 
-Needs Node.js 22 and `unzip`.
+You need Node.js 22 and `unzip`.
 
 ```bash
 npm ci
