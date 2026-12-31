@@ -9,7 +9,7 @@ const { StringSession } = require('telegram/sessions');
 const { CustomFile } = require('telegram/client/uploads');
 const { computeCheck } = require('telegram/Password');
 const { Previas } = require('./previas');
-const { aplicarCTR, novoCifrador } = require('./cifra');
+const { aplicarCTR, verificarBloco, novoCifrador } = require('./cifra');
 const crypto = require('crypto');
 const { FloodWaitGate } = require('./flood-wait');
 
@@ -304,7 +304,7 @@ class TelegramStorage {
         if (cif && recebido && !cancelado) { // disfarça o tamanho: lixo cifrado no fim, o índice guarda o tamanho lógico
           const cap = Math.max(65536, Math.floor(recebido * 0.12));
           const pad = 4096 + (crypto.randomBytes(4).readUInt32BE(0) % cap);
-          const lixo = crypto.randomBytes(pad); pend.push(lixo); pendTam += pad;
+          const lixo = crypto.randomBytes(pad); pend.push(cif.cifrar(lixo)); pendTam += pad;
         }
         await despejar(true);
         if (!conhecido && pendTam > 0) { // último pedaço: agora o total é conhecido
@@ -325,7 +325,7 @@ class TelegramStorage {
           attributes: [new Api.DocumentAttributeFilename({ fileName: nome })],
         }), { isCancelled: () => cancelado });
         tg._msgCache.set((ref2 ? `${ref2.type}${ref2.id || ''}` : 'tdc') + ':' + msg.id, { msg, at: Date.now() });
-        return cif ? { msgId: msg.id, size: recebido, cx: cif.iv } : { msgId: msg.id, size: recebido };
+        return cif ? { msgId: msg.id, size: recebido, cx: cif.iv, cm: cif.hashes() } : { msgId: msg.id, size: recebido };
       },
       cancelar() { cancelado = true; },
       get recebido() { return recebido; },
@@ -336,6 +336,12 @@ class TelegramStorage {
   _abrir(part, offset, buf) {
     if (!part || typeof part !== 'object' || !part.cx) return buf;
     if (!this.chave) throw Object.assign(new Error('This file is encrypted. Enter the encryption password in Options to open it.'), { code: 'EACCES' });
+    if (part.cm !== undefined) {
+      const indice = offset / CHUNK;
+      if (!Array.isArray(part.cm) || !Number.isSafeInteger(indice) || indice < 0 || !verificarBloco(this.chave, part.cx, indice, buf, part.cm[indice])) {
+        throw Object.assign(new Error('Encrypted file integrity check failed. The stored data may have been altered.'), { code: 'EINTEGRITY' });
+      }
+    }
     return aplicarCTR(this.chave, part.cx, offset, buf);
   }
 

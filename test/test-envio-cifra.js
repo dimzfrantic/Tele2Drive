@@ -86,6 +86,16 @@ function get(port, p, range) {
   const c = cifra.novoCifrador(chave);
   const cif = Buffer.concat([c.cifrar(claro.subarray(0, 1000)), c.cifrar(claro.subarray(1000))]);
   for (const o of [0, 5, 16, 1000, MB, MB + 3, 3 * MB + 70]) assert.ok(cifra.aplicarCTR(chave, c.iv, o, cif.subarray(o, o + 5000)).equals(claro.subarray(o, o + 5000)), 'CTR no byte ' + o);
+  const autenticado = cifra.novoCifrador(chave);
+  const bytesAutenticados = Buffer.concat([autenticado.cifrar(claro.subarray(0, MB)), autenticado.cifrar(claro.subarray(MB))]);
+  const macs = autenticado.hashes();
+  assert.strictEqual(macs.length, 4, 'one HMAC per 1 MiB ciphertext chunk');
+  assert.ok(cifra.verificarBloco(chave, autenticado.iv, 1, bytesAutenticados.subarray(MB, 2 * MB), macs[1]));
+  const adulterado = Buffer.from(bytesAutenticados.subarray(MB, 2 * MB));
+  adulterado[123] ^= 1;
+  assert.ok(!cifra.verificarBloco(chave, autenticado.iv, 1, adulterado, macs[1]), 'changed ciphertext fails authentication');
+  assert.ok(!cifra.verificarBloco(chave, autenticado.iv, 0, bytesAutenticados.subarray(MB, 2 * MB), macs[1]), 'chunk index is authenticated');
+  assert.ok(!cifra.verificarBloco(chave, crypto.randomBytes(16).toString('base64'), 1, bytesAutenticados.subarray(MB, 2 * MB), macs[1]), 'chunks cannot be replayed across files');
   console.log('OK: cofre com senha (certa/errada/troca) e CTR em qualquer posição');
 
   // ---------- envio direto pelo servidor da unidade ----------
@@ -138,6 +148,7 @@ function get(port, p, range) {
   n = index.get('/Pasta/segredo.pdf');
   m = reg.msgs.get(n.parts[0].msgId);
   assert.ok(n.parts[0].cx, 'parte marcada como cifrada');
+  assert.strictEqual(n.parts[0].cm.length, Math.ceil(m.dados.length / MB), 'encrypted part stores one HMAC per 1 MiB chunk');
   assert.ok(!m.dados.equals(segredo) && !m.dados.includes(Buffer.from('segredo')), 'o Telegram recebeu bytes embaralhados');
   assert.ok(/^[0-9a-f]{16}\.[a-z0-9]{2,4}$/.test(m.nome) && !m.nome.endsWith('.tdc') && !m.legenda.includes('segredo') && (m.legenda === '' || m.legenda === '🔒'), 'nome e legenda no Telegram não revelam o arquivo');
   assert.ok(m.dados.length > segredo.length, 'o tamanho no Telegram está disfarçado por lixo aleatório');
@@ -145,6 +156,9 @@ function get(port, p, range) {
   assert.ok(r.status === 200 && r.body.equals(segredo), 'abre normal pela unidade');
   r = await get(port, '/Pasta/segredo.pdf', 'bytes=7340039-7400000');
   assert.ok(r.status === 206 && r.body.equals(segredo.subarray(7340039, 7400001)), 'trecho do meio decifrado');
+  const adulteradoTelegram = Buffer.from(m.dados.subarray(0, MB));
+  adulteradoTelegram[123] ^= 1;
+  assert.throws(() => tg._abrir(n.parts[0], 0, adulteradoTelegram), /integrity check failed/i, 'tampered ciphertext is rejected');
   tg.chave = null;
   r = await get(port, '/Pasta/segredo.pdf');
   assert.strictEqual(r.status, 403, 'sem a senha neste PC: não abre');

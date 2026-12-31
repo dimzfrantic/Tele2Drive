@@ -417,6 +417,7 @@ class DriveServer {
         enviadoAntes += r.size;
         const x = ref ? { msgId: r.msgId, size: r.size, chat: ref, dono: true } : { msgId: r.msgId, size: r.size };
         if (r.cx) x.cx = r.cx;
+        if (r.cm) x.cm = r.cm;
         parts.push(x);
         envio = null;
         if ((nPartes || 0) > 1 || i > 0) {

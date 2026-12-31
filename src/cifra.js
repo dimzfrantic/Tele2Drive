@@ -8,6 +8,8 @@
 const crypto = require('crypto');
 
 const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+const TAM_BLOCO = 1024 * 1024;
+const CONTEXTO_HMAC = Buffer.from('Tele2Drive encrypted file chunk HMAC v1');
 
 function derivar(senha, sal) {
   return crypto.scryptSync(String(senha).normalize('NFC'), sal, 32, SCRYPT);
@@ -54,11 +56,66 @@ function aplicarCTR(chave, ivB64, offset, buf) {
   return d.update(buf);
 }
 
+function chaveHmac(chave, iv) {
+  return Buffer.from(crypto.hkdfSync('sha256', chave, iv, CONTEXTO_HMAC, 32));
+}
+
+function hmacBloco(chaveDerivada, indice, buf) {
+  const numero = Buffer.alloc(8);
+  numero.writeBigUInt64BE(BigInt(indice));
+  return crypto.createHmac('sha256', chaveDerivada).update(numero).update(buf).digest();
+}
+
+/** Verify one ciphertext chunk. The per-file IV gives each file a distinct MAC key. */
+function verificarBloco(chave, ivB64, indice, buf, hmacB64) {
+  if (!Number.isSafeInteger(indice) || indice < 0 || typeof hmacB64 !== 'string') return false;
+  const esperado = Buffer.from(hmacB64, 'base64');
+  if (esperado.length !== 32) return false;
+  const atual = hmacBloco(chaveHmac(chave, Buffer.from(ivB64, 'base64')), indice, buf);
+  return crypto.timingSafeEqual(atual, esperado);
+}
+
 /** Cifrador em fluxo para um envio novo. */
 function novoCifrador(chave) {
   const iv = crypto.randomBytes(16);
   const c = crypto.createCipheriv('aes-256-ctr', chave, iv);
-  return { iv: iv.toString('base64'), cifrar: (b) => c.update(b) };
+  const macKey = chaveHmac(chave, iv);
+  const hashes = [];
+  let indice = 0, emBloco = 0;
+  let mac = novoHmac();
+
+  function novoHmac() {
+    const numero = Buffer.alloc(8);
+    numero.writeBigUInt64BE(BigInt(indice));
+    return crypto.createHmac('sha256', macKey).update(numero);
+  }
+
+  function cifrar(buf) {
+    const cifrado = c.update(buf);
+    for (let inicio = 0; inicio < cifrado.length;) {
+      const fim = Math.min(inicio + TAM_BLOCO - emBloco, cifrado.length);
+      mac.update(cifrado.subarray(inicio, fim));
+      emBloco += fim - inicio;
+      inicio = fim;
+      if (emBloco === TAM_BLOCO) {
+        hashes.push(mac.digest('base64'));
+        indice++;
+        emBloco = 0;
+        mac = novoHmac();
+      }
+    }
+    return cifrado;
+  }
+
+  function finalizarHashes() {
+    if (emBloco > 0) {
+      hashes.push(mac.digest('base64'));
+      emBloco = 0;
+    }
+    return [...hashes];
+  }
+
+  return { iv: iv.toString('base64'), cifrar, hashes: finalizarHashes };
 }
 
-module.exports = { idChave, criarCofre, embrulhar, abrirCofre, aplicarCTR, novoCifrador };
+module.exports = { idChave, criarCofre, embrulhar, abrirCofre, aplicarCTR, verificarBloco, novoCifrador };
