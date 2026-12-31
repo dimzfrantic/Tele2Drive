@@ -15,6 +15,7 @@
     "cli": "node tools/cli.js",
     "dist": "npm run dist:personal && npm run dist:public",
     "dist:mac": "electron-builder --mac dmg zip --arm64",
+    "dist:mac:public": "electron-builder --mac dmg zip --arm64 --config build/public.config.js",
     "dist:linux": "electron-builder --linux AppImage deb tar.gz",
     "dist:linux:public": "electron-builder --linux AppImage deb tar.gz --config build/public.config.js",
     "dist:win": "electron-builder --win nsis portable",

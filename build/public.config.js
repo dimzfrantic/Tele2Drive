@@ -24,6 +24,10 @@ module.exports = {
     ...base.portable,
     artifactName: 'Tele2Drive-Public-${version}-portable.${ext}',
   },
+  mac: {
+    ...base.mac,
+    artifactName: 'Tele2Drive-Public-Mac-${version}-${arch}.${ext}',
+  },
   linux: {
     ...base.linux,
     artifactName: 'Tele2Drive-Public-${version}-${arch}.${ext}',

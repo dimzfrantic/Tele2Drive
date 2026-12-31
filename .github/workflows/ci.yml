@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Ensure Electron binary is installed
+        run: node node_modules/electron/install.js
+
+      - name: Install Linux FUSE and display dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fuse3 xvfb
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          node build/fetch-rclone-linux.js
+
+      - name: Check renderer / IPC wiring
+        run: node build/check-wiring.js
+
+      - name: Run unit and integration tests
+        env:
+          CI: 'true'
+        run: npm test
+
+      - name: Run Electron UI checks (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:ui
+
+      - name: Run Electron UI checks
+        if: runner.os != 'Linux'
+        run: npm run test:ui
