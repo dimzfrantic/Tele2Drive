@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Tele2Drive on Linux: uses the project's own Electron, no WinFsp.
+# Requires: node 20+, rclone (system package), fuse3 (already in the base install).
+# Passing --oculto starts hidden in the background.
+set -euo pipefail
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+[ -x "$DIR/node_modules/electron/dist/electron" ] || { echo "First run: npm install (in $DIR)"; exit 1; }
+exec "$DIR/node_modules/.bin/electron" "$DIR" "$@"

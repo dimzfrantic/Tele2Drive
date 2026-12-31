@@ -58,6 +58,22 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-hardening-'));
     assert.strictEqual(k1.length, 32);
     assert.deepStrictEqual(chaveLocal(dir3), k1, 'the generated key must be stable');
 
+    // ---- 3a) the CHAVE_FILE fallback: a 32-byte file wins over generation, a
+    // declared-but-unreadable file refuses to fall through to a fresh key ----
+    {
+      const kf = path.join(tmp, 'chave-fallback.bin');
+      fs.writeFileSync(kf, require('crypto').randomBytes(32)); fs.chmodSync(kf, 0o600);
+      process.env.TELEDRIVE_CHAVE_FILE = kf;
+      const k2 = chaveLocal(path.join(tmp, 'sem-arquivo'));
+      assert.strictEqual(k2.length, 32);
+      assert.deepStrictEqual(fs.readFileSync(kf), k2, 'the declared key file must be used verbatim');
+      fs.rmSync(kf);
+      let refused = false;
+      try { chaveLocal(path.join(tmp, 'sem-arquivo')); } catch { refused = true; }
+      assert.ok(refused, 'a declared but unreadable key file must not silently mint a new key');
+      delete process.env.TELEDRIVE_CHAVE_FILE;
+    }
+
     // ---- 3) the index file is written 0600, even when it already existed 0644 ----
     const f3 = path.join(tmp, 'modo', 'indice.json');
     fs.mkdirSync(path.dirname(f3));

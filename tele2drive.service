@@ -1,0 +1,25 @@
+[Unit]
+Description=Tele2Drive headless (WebDAV to Telegram)
+Documentation=file:LINUX.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# The Electron app runs the WebDAV server, the Telegram client and the rclone
+# mount child itself; nothing else needs to be started beside it. xvfb provides
+# the display the login window expects even in --oculto mode.
+# Adjust HOME and the paths to your install location.
+Environment=HOME=%h
+# On kernels with unprivileged user namespaces disabled, Chromium's sandbox
+# cannot start: use ELECTRON_DISABLE_SANDBOX=1 here or --no-sandbox below.
+WorkingDirectory=/opt/tele2drive
+ExecStart=/usr/bin/xvfb-run -a /opt/tele2drive/node_modules/.bin/electron . --oculto
+# Best effort: the engine unmounts on shutdown; a hard stop must not leave a dead FUSE behind.
+ExecStopPost=-/bin/sync
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

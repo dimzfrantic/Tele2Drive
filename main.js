@@ -16,6 +16,8 @@ const atualizacao = require('./src/atualizacao');
 if (linux) {
   // Electron 45's Wayland backend fails to render with Vulkan enabled (black window).
   app.commandLine.appendSwitch('disable-features', 'Vulkan');
+  // Native Wayland window when a compositor is around (Hyprland et al.), X11/XWayland otherwise.
+  if (!process.env.DISPLAY_WAYLAND_DISABLE_HINT) app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
 }
 
 // The public build ships without an app key, so it keeps its own data folder: it can sit next
@@ -100,9 +102,10 @@ function saveConfig(cfg) {
   }
   const txt = JSON.stringify(out, null, 2);
   const tmp = configFile + '.tmp';
-  fs.writeFileSync(tmp, txt);
+  fs.writeFileSync(tmp, txt, { mode: 0o600 });
   fs.renameSync(tmp, configFile);
-  try { fs.writeFileSync(configFile + '.bak', txt); } catch {}
+  try { fs.writeFileSync(configFile + '.bak', txt, { mode: 0o600 }); } catch {}
+  try { fs.chmodSync(configFile, 0o600); fs.chmodSync(configFile + '.bak', 0o600); } catch {}
   registrarPastaCache(cfg);
 }
 
