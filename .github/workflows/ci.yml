@@ -98,6 +98,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Electron binary (test-icones reads it; npm ci no longer downloads it)
+        run: node node_modules/electron/install.js
       - name: Tests (all but test-drive)
         shell: bash
         run: |
