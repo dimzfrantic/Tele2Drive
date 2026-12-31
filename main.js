@@ -28,9 +28,12 @@ if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
 // Versão portátil: guarda tudo ao lado do .exe
 const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
-const dataDir = portableDir ? path.join(portableDir, 'Tele2Drive-dados') : path.join(app.getPath('userData'), 'dados');
-fs.mkdirSync(dataDir, { recursive: true });
-const configFile = path.join(dataDir, 'config.json');
+const dirs = linux ? require('./src/paths-linux').linuxDirs({ userData: app.getPath('userData') }) : null;
+const dataDir = dirs ? dirs.dataDir : portableDir ? path.join(portableDir, 'Tele2Drive-dados') : path.join(app.getPath('userData'), 'dados');
+const configDir = dirs ? dirs.configDir : dataDir;
+// 0700 only matters on Linux and macOS; Windows ignores the mode.
+for (const d of new Set([dataDir, configDir])) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+const configFile = path.join(configDir, 'config.json');
 const rcloneName = pasta ? 'rclone' : 'rclone.exe';
 const rclonePath = app.isPackaged ? path.join(process.resourcesPath, 'vendor', rcloneName) : path.join(__dirname, 'vendor', rcloneName);
 const iconPath = path.join(__dirname, 'assets', (mac || linux) ? 'icon.png' : 'icon.ico');
@@ -43,6 +46,7 @@ const winfspMsi = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'w
 //  - se a decifragem falhar uma vez, o valor original é mantido no arquivo (o login não se perde);
 //  - cópia de segurança (config.json.bak) usada se o config.json corromper (ex.: queda de energia).
 const SECRET_KEYS = ['apiHash', 'session', 'chaveCifra'];
+let segredoAberto = false; // a secret was found in plain text: encrypt it right away
 const naoLidos = {}; // segredos que não consegui decifrar: preservados como estavam
 // Registro em arquivo (dados\registro.log) — ajuda a entender problemas sem precisar de console.
 const arqRegistro = path.join(dataDir, 'registro.log');
@@ -56,14 +60,14 @@ function registrar(line) {
 
 function cifrarSegredo(v) {
   if (safeStorage.isEncryptionAvailable()) return safeStorage.encryptString(v).toString('base64');
-  const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', chaveLocal(dataDir), iv);
+  const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', chaveLocal(configDir), iv);
   const d = Buffer.concat([c.update(v, 'utf8'), c.final()]);
   return 'l1:' + Buffer.concat([iv, c.getAuthTag(), d]).toString('base64');
 }
 function decifrarSegredo(enc) {
   if (enc.startsWith('l1:')) {
     const b = Buffer.from(enc.slice(3), 'base64');
-    const d = crypto.createDecipheriv('aes-256-gcm', chaveLocal(dataDir), b.subarray(0, 12));
+    const d = crypto.createDecipheriv('aes-256-gcm', chaveLocal(configDir), b.subarray(0, 12));
     d.setAuthTag(b.subarray(12, 28));
     return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8');
   }
@@ -71,6 +75,8 @@ function decifrarSegredo(enc) {
 }
 
 function lerArquivoConfig() {
+  // Older versions left these readable by other users of the computer.
+  if (process.platform !== 'win32') for (const f of [configFile, configFile + '.bak']) { try { fs.chmodSync(f, 0o600); } catch {} }
   for (const f of [configFile, configFile + '.bak']) {
     try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); if (f !== configFile) registrar('config.json unreadable: using the backup copy'); return j; }
     catch (e) { if (e.code !== 'ENOENT') registrar(`${path.basename(f)} unreadable: ${e.message}`); }
@@ -87,9 +93,14 @@ function loadConfig() {
       try { cfg[k] = decifrarSegredo(raw[k + 'Enc']); registrar(`${k}: read (${cfg[k].length})`); }
       catch (e) { cfg[k] = ''; naoLidos[k] = raw[k + 'Enc']; registrar(`${k}: could NOT decrypt (kept in the file): ${e.message}`); }
       delete cfg[k + 'Enc'];
-    } else if (raw[k]) registrar(`${k}: in plain text (will be encrypted)`);
+    } else if (raw[k]) { segredoAberto = true; registrar(`${k}: in plain text (will be encrypted)`); }
   }
   return cfg;
+}
+/** Holds the login: readable by this user only, also when an older version created the file as 0644. */
+function gravarPrivado(f, txt) {
+  fs.writeFileSync(f, txt, { mode: 0o600 });
+  if (process.platform !== 'win32') fs.chmodSync(f, 0o600);
 }
 function saveConfig(cfg) {
   const out = { ...cfg };
@@ -100,9 +111,9 @@ function saveConfig(cfg) {
   }
   const txt = JSON.stringify(out, null, 2);
   const tmp = configFile + '.tmp';
-  fs.writeFileSync(tmp, txt);
+  gravarPrivado(tmp, txt);
   fs.renameSync(tmp, configFile);
-  try { fs.writeFileSync(configFile + '.bak', txt); } catch {}
+  try { gravarPrivado(configFile + '.bak', txt); } catch {}
   registrarPastaCache(cfg);
 }
 
@@ -127,6 +138,12 @@ let quitting = false;
 let config = {};
 
 function send(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
+
+/** Short message outside the window: tray balloon on Windows, desktop notification elsewhere. */
+function avisar(content, iconType = 'info') {
+  if (process.platform === 'win32') { if (tray && tray.displayBalloon) tray.displayBalloon({ title: 'Tele2Drive', content, iconType }); }
+  else if (Notification.isSupported()) new Notification({ title: 'Tele2Drive', body: content, icon: iconPath }).show();
+}
 
 function createWindow() {
   win = new BrowserWindow({
@@ -158,11 +175,8 @@ function createWindow() {
     e.preventDefault();
     win.hide();
     if (!config.trayHintShown && tray) {
-      if (process.platform === 'win32' && tray.displayBalloon) {
-        tray.displayBalloon({ title: 'Tele2Drive', content: 'Still running here in the tray. The drive stays mounted.', iconType: 'info' });
-      } else if (Notification.isSupported()) {
-        new Notification({ title: 'Tele2Drive', body: 'Still running here in the tray. The drive stays mounted.', icon: iconPath }).show();
-      }
+      // Some Linux desktops (plain GNOME) have no tray: starting the app again shows the window.
+      avisar(linux ? 'Still running in the background. The drive stays mounted. Open Tele2Drive again to bring the window back.' : 'Still running here in the tray. The drive stays mounted.');
       config.trayHintShown = true; saveConfig(config);
     }
   });
@@ -238,9 +252,7 @@ async function autoMount() {
     } catch (e) {
       if (i === AUTO_MOUNT_TENTATIVAS) {
         engine.log(`Automatic mount failed after ${i} attempts: ${e.message}`);
-        if (tray && tray.displayBalloon) {
-          tray.displayBalloon({ title: 'Tele2Drive', content: pasta ? 'Could not mount the Tele2Drive folder. Open Tele2Drive and click Mount.' : `Could not mount drive ${config.letter || 'T'}:. Open Tele2Drive and click Mount.`, iconType: 'warning' });
-        }
+        avisar(pasta ? 'Could not mount the Tele2Drive folder. Open Tele2Drive and click Mount.' : `Could not mount drive ${config.letter || 'T'}:. Open Tele2Drive and click Mount.`, 'warning');
         return;
       }
       const espera = i === 1 ? 5 : 15;
@@ -253,7 +265,7 @@ async function autoMount() {
 async function quitApp() {
   const busy = engine && engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo');
   if (busy) {
-    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: 'Files are being sent to Telegram right now. If you quit, those copies are interrupted and Windows will warn that they did not finish: just copy them again later.' });
+    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: 'Files are being sent to Telegram right now. If you quit, those copies are interrupted' + (pasta ? '' : ' and Windows will warn that they did not finish') + ': just copy them again later.' });
     if (r.response === 0) return;
   }
   quitting = true;
@@ -264,9 +276,10 @@ async function quitApp() {
 app.whenReady().then(async () => {
   app.setAppUserModelId('com.dimzfrantic.tele2drive');
   config = loadConfig();
+  if (segredoAberto) saveConfig(config);
   registrarPastaCache(config);
   engine = new Engine({
-    dataDir, rclonePath, config,
+    dataDir, rclonePath, config, cacheRoot: dirs ? dirs.cacheRoot : dataDir,
     saveConfig: (c) => { config = c; saveConfig(c); },
     log: (line) => { console.log(line); registrar(line); },
     onState: (s) => { send('estado', s); updateTray(s); },
@@ -280,6 +293,8 @@ app.whenReady().then(async () => {
   tray.on('click', () => { win.show(); win.focus(); });
   updateTray(engine.state());
   engine.refreshLetters();
+  if (linux) avisarCofre();
+  if (linux && app.isPackaged) atualizarAutoStart();
 
   // reconecta sozinho e monta se estava configurado
   try {
@@ -287,6 +302,16 @@ app.whenReady().then(async () => {
   } catch (e) { engine.log('Did not reconnect:', e.message); }
   engine.refreshLetters();
 });
+
+/** Says so when the desktop keyring is missing, instead of quietly using something weaker. */
+function avisarCofre() {
+  if (Object.keys(naoLidos).length) {
+    engine.log('The saved login is locked: it was encrypted with a desktop keyring (GNOME Keyring or KWallet) that is not available now. Unlock the keyring and start Tele2Drive again, or sign in again.');
+    avisar('Your saved login is locked because the desktop keyring is not available. Unlock it and start Tele2Drive again, or sign in again.', 'warning');
+  } else if (!safeStorage.isEncryptionAvailable()) {
+    engine.log(`No desktop keyring found (GNOME Keyring or KWallet). The login is encrypted with a key file only your user can read: ${path.join(configDir, 'chave-local.bin')}. Anyone who copies both that file and config.json can use your login.`);
+  }
+}
 
 app.on('second-instance', () => { if (win) { win.show(); win.focus(); } });
 app.on('before-quit', (e) => { if (!quitting) { e.preventDefault(); quitApp(); } });
@@ -353,6 +378,20 @@ function linuxAutostartFile() {
   const name = VARIANTE === 'public' ? 'tele2drive-public.desktop' : 'tele2drive.desktop';
   return path.join(app.getPath('appData'), 'autostart', name);
 }
+/** Quotes a path for Exec= (desktop entry spec): shell characters, then the file's own escaping, then %. */
+function desktopQuote(p) {
+  return `"${p.replace(/(["`$\\])/g, '\\$1').replace(/\\/g, '\\\\').replace(/%/g, '%%')}"`;
+}
+const linuxExecLine = () => `Exec=${desktopQuote(process.env.APPIMAGE || process.execPath)} --oculto`;
+/** The AppImage may have been moved or replaced by a newer one: point the autostart entry at this one. */
+function atualizarAutoStart() {
+  const f = linuxAutostartFile();
+  try {
+    const txt = fs.readFileSync(f, 'utf8');
+    const novo = txt.replace(/^Exec=.*$/m, () => linuxExecLine());
+    if (novo !== txt) fs.writeFileSync(f, novo);
+  } catch (e) { if (e.code !== 'ENOENT') registrar(`autostart entry not updated: ${e.message}`); }
+}
 function getAutoStart() {
   if (linux) return fs.existsSync(linuxAutostartFile());
   return app.getLoginItemSettings(LOGIN_ITEM).openAtLogin;
@@ -368,11 +407,10 @@ function setAutoStart(enabled) {
     return;
   }
   fs.mkdirSync(path.dirname(f), { recursive: true });
-  const execBin = process.env.APPIMAGE || process.execPath;
   const label = VARIANTE === 'public' ? 'Tele2Drive Public' : 'Tele2Drive';
   fs.writeFileSync(
     f,
-    `[Desktop Entry]\nType=Application\nName=${label}\nExec="${execBin}" --oculto\nHidden=false\nNoDisplay=false\nX-GNOME-Autostart-enabled=true\n`
+    `[Desktop Entry]\nType=Application\nName=${label}\n${linuxExecLine()}\nHidden=false\nNoDisplay=false\nX-GNOME-Autostart-enabled=true\n`
   );
 }
 ipcMain.handle('opcoes', wrap(() => ({

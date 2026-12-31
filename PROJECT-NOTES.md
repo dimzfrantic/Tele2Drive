@@ -159,3 +159,19 @@ download click, skip click).
   must be downloaded again on a fresh clone.
 - The embedded key stays extractable from the .exe (XOR obfuscation). If this build is ever shared,
   build a variant without `src/chave-api.dat` so each user must enter their own key.
+
+## Linux
+
+- `src/paths-linux.js` decides the folders (XDG). An install that already has
+  `~/.config/tele2drive/dados` keeps it: never move that folder, it may hold unsent uploads.
+- `src/mount-linux.js` only cleans up a mount it can tie to itself: an rclone with the same user,
+  mount folder and `--cache-dir`, or a dead `fuse.rclone` mount at its own folder. Anything else is
+  reported, not unmounted.
+- Before unmounting it waits for files marked `Dirty` in rclone's metadata. `vfs/queue` is not
+  enough: the kernel hands a file to rclone some time after the program closed it.
+- `deb.depends` in `package.json` replaces electron-builder's default list, so it has to be complete.
+- `toolsets.appimage` selects the static AppImage runtime. The default one needs FUSE 2, which
+  current distributions do not install.
+- To update rclone, change the version and both hashes in `build/rclone-linux.js`.
+- `test/test-mount-linux-fuse.js` uses real mounts. It says SKIPPED where that is not possible;
+  `T2D_REQUIRE_FUSE=1` (used in CI) makes that an error.

@@ -14,12 +14,19 @@ const crypto = require('crypto');
  */
 function chaveLocal(dataDir) {
   const p = path.join(dataDir, 'chave-local.bin');
-  try { const k = fs.readFileSync(p); if (k.length === 32) return k; } catch {}
+  try {
+    const k = fs.readFileSync(p);
+    if (k.length === 32) {
+      // Older versions created it readable by every user of the computer.
+      if (process.platform !== 'win32') { try { fs.chmodSync(p, 0o600); } catch {} }
+      return k;
+    }
+  } catch {}
   if (process.env.CREDENTIALS_DIRECTORY) {
     throw new Error('chaveLocal: systemd TPM credential present but unreadable — refusing to generate a new local key');
   }
   const k = crypto.randomBytes(32);
-  fs.writeFileSync(p, k);
+  fs.writeFileSync(p, k, { mode: 0o600 });
   return k;
 }
 

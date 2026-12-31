@@ -24,6 +24,7 @@ const bigInt = require('big-integer');
 const { TelegramClient, Api } = require('telegram');
 const { StringSession } = require('telegram/sessions');
 const { lerChaveEmbutida } = require('../src/chave-api');
+const { linuxDirs } = require('../src/paths-linux');
 
 const CHANNEL_MARK = '#teledisco-v1';
 // ANON_MARK is the collection mark used by Tele2Drive's anonymous mode: when the master
@@ -32,9 +33,10 @@ const CHANNEL_MARK = '#teledisco-v1';
 // identify a collection channel; without this the CLI would not see anonymous storages.
 const ANON_MARK = '#t2d-v2';
 
-function dataDir() {
-  return process.env.T2D_DATA
-    || path.join(process.env.HOME || process.env.USERPROFILE, '.config/tele2drive/dados');
+/** { configDir, dataDir }: one folder when given with --data or T2D_DATA, else where the app keeps them. */
+function appDirs(dir) {
+  const one = dir || process.env.T2D_DATA;
+  return one ? { configDir: one, dataDir: one } : linuxDirs();
 }
 
 // Local folder key: systemd TPM credential first, otherwise chave-local.bin (mirrors chaveLocal() in main.js).
@@ -51,9 +53,9 @@ function sessionFromConfig(dir) {
   const enc = cfg.sessionEnc;
   if (!enc) throw new Error('config.json has no sessionEnc (log in through the app first)');
   if (!enc.startsWith('l1:')) {
-    throw new Error('sessionEnc is not in `l1:` format — on Windows the app encrypts the session '
-      + 'with Electron safeStorage (DPAPI), which this plain-node CLI cannot read. '
-      + 'Run the CLI on a Linux install (systemd credential or chave-local.bin); see README.');
+    throw new Error('sessionEnc is not in `l1:` format — on Windows and on Linux desktops with a keyring the app '
+      + 'encrypts the session with Electron safeStorage, which this plain-node CLI cannot read. '
+      + 'Run the CLI on a Linux install without a keyring (systemd credential or chave-local.bin); see README.');
   }
   const b = Buffer.from(enc.slice(3), 'base64');
   const d = crypto.createDecipheriv('aes-256-gcm', localKey(dir), b.subarray(0, 12));
@@ -163,10 +165,10 @@ async function main() {
     throw new Error('unadopt needs an explicit folder path, e.g. unadopt /8ca17550b4b3');
   }
 
-  const dir = optVal('--data') || dataDir();
+  const { configDir, dataDir: dir } = appDirs(optVal('--data'));
   const api = optVal('--api') ? JSON.parse(optVal('--api')) : lerChaveEmbutida();
   if (!api) throw new Error('api_id/api_hash not found (no chave-api.dat in this build) — pass --api \'{"apiId":...,"apiHash":...}\'');
-  const session = sessionFromConfig(dir);
+  const session = sessionFromConfig(configDir);
   const client = new TelegramClient(new StringSession(session), Number(api.apiId), api.apiHash, {
     connectionRetries: 3, autoReconnect: false, deviceModel: 'CLI Tele2Drive', appVersion: 'cli', systemVersion: 'linux',
   });
@@ -290,7 +292,7 @@ async function main() {
     // and orphans (channel messages no index node references)
     const idx = JSON.parse(fs.readFileSync(path.join(dir, 'indice.json'), 'utf8'));
     let cfg = {};
-    try { cfg = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')); } catch {}
+    try { cfg = JSON.parse(fs.readFileSync(path.join(configDir, 'config.json'), 'utf8')); } catch {}
     const cfgUlt = cfg.lastBackupMsgId || 0;
     const mainId = cfg.channel ? String(cfg.channel.id || cfg.channel) : '';
     const refs = new Map(); // chatId -> Map(msgId -> path)

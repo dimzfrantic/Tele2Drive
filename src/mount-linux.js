@@ -4,11 +4,17 @@
 // Never use fs.*Sync on the mount path in this process: it serves the files itself
 // and a synchronous call deadlocks the whole app.
 const { spawn, execFile } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
+// The strict cleanup (keeps anything it cannot prove is already uploaded) is the same everywhere.
+const { limparCacheAntigo } = require('./mount');
+
 const DEFAULT_MOUNT = path.join(os.homedir(), 'Tele2Drive');
+const EXIT_WAIT_MS = 5000; // how long rclone gets to finish on its own before the next, harder step
+const DRAIN_WAIT_MS = 15000; // how long an unmount waits for uploads still in rclone's queue
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -42,17 +48,75 @@ function decodeMountPath(p) {
   return String(p || '').replace(/\\([0-7]{3})/g, (_, oct) => String.fromCharCode(parseInt(oct, 8)));
 }
 
-async function isMounted(mountPoint) {
-  if (!mountPoint) return false;
-  const alvo = path.resolve(mountPoint);
+/**
+ * The path as the kernel lists it (symlinks resolved). The folder itself may be a dead mount or
+ * not exist yet, so fall back to resolving only its parent.
+ */
+async function realMountPath(mountPoint) {
+  const full = path.resolve(mountPoint);
+  try { return await fs.promises.realpath(full); } catch {}
+  try { return path.join(await fs.promises.realpath(path.dirname(full)), path.basename(full)); } catch {}
+  return full;
+}
+
+/** What is mounted exactly at this folder: { type, source }, or null. The last line wins (mounts stack). */
+async function mountEntry(mountPoint) {
+  if (!mountPoint) return null;
+  const alvo = await realMountPath(mountPoint);
   let text = '';
-  try { text = await fs.promises.readFile('/proc/mounts', 'utf8'); } catch { return false; }
+  try { text = await fs.promises.readFile('/proc/self/mounts', 'utf8'); } catch { return null; }
+  let found = null;
   for (const line of text.split('\n')) {
-    const parts = line.split(' ');
-    if (parts.length < 2) continue;
-    if (path.resolve(decodeMountPath(parts[1])) === alvo) return true;
+    const [source, dir, type] = line.split(' ');
+    if (type && decodeMountPath(dir) === alvo) found = { source: decodeMountPath(source), type };
   }
-  return false;
+  return found;
+}
+
+async function isMounted(mountPoint) { return !!(await mountEntry(mountPoint)); }
+
+/** True when the FUSE process behind the mount is gone ("Transport endpoint is not connected"). */
+async function isDeadMount(mountPoint) {
+  try { await fs.promises.stat(mountPoint); return false; } catch (e) { return e.code === 'ENOTCONN'; }
+}
+
+/**
+ * rclone processes this app started for this folder in an earlier run and that outlived it (the
+ * app crashed or was killed). Matched on user, mount folder and cache folder, so an rclone started
+ * by hand or by another Tele2Drive build is never touched.
+ */
+async function leftoverRclones(mountPoint, cacheDir) {
+  const found = [];
+  let pids = [];
+  try { pids = (await fs.promises.readdir('/proc')).filter((n) => /^\d+$/.test(n)); } catch { return found; }
+  for (const pid of pids) {
+    try {
+      const args = (await fs.promises.readFile(`/proc/${pid}/cmdline`, 'utf8')).split('\0');
+      if (args[1] !== 'mount' || args[2] !== ':webdav:' || args[3] !== mountPoint) continue;
+      if (!args.includes(`--cache-dir=${cacheDir}`)) continue;
+      if ((await fs.promises.stat(`/proc/${pid}`)).uid !== process.getuid()) continue;
+      found.push(Number(pid));
+    } catch {} // the process ended while we were looking
+  }
+  return found;
+}
+
+function processAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+
+/** Reads one metadata file of rclone's cache. Half-written JSON counts as unsent: look again. */
+async function isUnsent(metaFile) {
+  try { return JSON.parse(await fs.promises.readFile(metaFile, 'utf8')).Dirty === true; } catch (e) { return e.code !== 'ENOENT'; }
+}
+
+async function waitUntil(done, ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await done()) return true;
+    await sleep(100);
+  }
+  return !!(await done());
 }
 
 async function dirIsEmpty(mountPoint) {
@@ -63,35 +127,6 @@ async function dirIsEmpty(mountPoint) {
     if (e.code === 'ENOENT') return true;
     throw e;
   }
-}
-
-/** Same cache cleanup as the other platforms: drop old rclone folders without a pending upload. */
-async function limparCacheAntigo(cacheDir, manter) {
-  const fsp = fs.promises;
-  const r = { apagados: 0, bytes: 0, mantidas: 0 };
-  const meta = path.join(cacheDir, 'vfsMeta'), dados = path.join(cacheDir, 'vfs');
-  let pastas = [];
-  try { pastas = await fsp.readdir(dados); } catch { return r; }
-  const tamanho = async (d) => { let t = 0; try { for (const e of await fsp.readdir(d, { withFileTypes: true, recursive: true })) if (e.isFile()) { try { t += (await fsp.stat(path.join(e.parentPath || e.path, e.name))).size; } catch {} } } catch {} return t; };
-  const temPendente = async (d) => {
-    try {
-      for (const e of await fsp.readdir(d, { withFileTypes: true, recursive: true })) {
-        if (!e.isFile()) continue;
-        const txt = await fsp.readFile(path.join(e.parentPath || e.path, e.name), 'utf8').catch(() => '');
-        if (/"Dirty":\s*true/.test(txt)) return true;
-      }
-    } catch {}
-    return false;
-  };
-  for (const p of pastas) {
-    if (manter && p === manter) continue;
-    if (await temPendente(path.join(meta, p))) { r.mantidas++; continue; }
-    r.bytes += await tamanho(path.join(dados, p));
-    await fsp.rm(path.join(dados, p), { recursive: true, force: true }).catch(() => {});
-    await fsp.rm(path.join(meta, p), { recursive: true, force: true }).catch(() => {});
-    r.apagados++;
-  }
-  return r;
 }
 
 class Mounter {
@@ -105,20 +140,25 @@ class Mounter {
     this.mode = null;
     this.mountPoint = null;
     this.letter = null;
-    this.rc = null;
+    this.rc = null; // remote control, cache mode only: the engine shows its queue in Transfers
+    this._queueRc = null; // the same remote control in both modes, used to finish uploads before unmounting
+  }
+
+  /** Calls rclone's remote control; null when it does not answer. */
+  async _rc(rc, command) {
+    if (!rc) return null;
+    try {
+      const r = await fetch(`${rc.url}/${command}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: rc.auth }, body: '{}', signal: AbortSignal.timeout(5000),
+      });
+      return r.ok ? await r.json() : null;
+    } catch { return null; }
   }
 
   async filaRclone() {
-    if (!this.rc) return [];
-    try {
-      const r = await fetch(`${this.rc.url}/vfs/queue`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: this.rc.auth }, body: '{}',
-      });
-      if (!r.ok) return [];
-      const j = await r.json();
-      if (!Array.isArray(j.queue)) return [];
-      return j.queue.map((q) => ({ id: q.id, name: String(q.name), size: Number(q.size) || 0, uploading: !!q.uploading, tries: Number(q.tries) || 0 }));
-    } catch { return []; }
+    const j = await this._rc(this.rc, 'vfs/queue');
+    if (!j || !Array.isArray(j.queue)) return [];
+    return j.queue.map((q) => ({ id: q.id, name: String(q.name), size: Number(q.size) || 0, uploading: !!q.uploading, tries: Number(q.tries) || 0 }));
   }
 
   async cancelarPendente(name) {
@@ -141,29 +181,44 @@ class Mounter {
 
   hasRclone() { return !!this._resolveRclone(); }
 
-  async mount({ mountPoint, letter, port, token, label, cacheSizeGB, comCache }) {
-    const alvo = path.resolve(String(mountPoint || letter || DEFAULT_MOUNT));
-    let staleEnol = false;
-    try { await fs.promises.lstat(alvo); } catch (e) { staleEnol = e.code === 'ENOTCONN'; }
-    if (staleEnol || await isMounted(alvo)) {
-      this.log('Stale mount found at', alvo, '— unmounting first.');
-      await this._forceUnmount(alvo);
-    }
+  async mount({ mountPoint, letter, port, token, cacheSizeGB, comCache }) {
+    const pedido = path.resolve(String(mountPoint || letter || DEFAULT_MOUNT));
+    const semFuse = fuseProblem();
+    if (semFuse) throw new Error(`FUSE is not available: ${semFuse}`);
+    let alvo = await realMountPath(pedido);
+    await this._recoverMount(alvo);
     await fs.promises.mkdir(alvo, { recursive: true });
+    alvo = await realMountPath(alvo);
     if (!(await dirIsEmpty(alvo))) {
       throw new Error(`The folder ${alvo} is not empty. Move those files away or pick another mount folder.`);
-    }
-    if (!winfspInstalled()) {
-      throw new Error('FUSE is not available (/dev/fuse or fusermount3/fusermount missing). Install fuse3 (e.g. sudo apt install fuse3).');
     }
     const rcloneBin = this._resolveRclone();
     if (!rcloneBin) {
       throw new Error('rclone is missing. Install rclone or run "node build/fetch-rclone-linux.js" to put it at vendor/rclone.');
     }
-    return this._mountFuse({ mountPoint: alvo, rcloneBin, port, token, label, cacheSizeGB, comCache });
+    return this._mountFuse({ mountPoint: alvo, rcloneBin, port, token, cacheSizeGB, comCache });
   }
 
-  async _mountFuse({ mountPoint, rcloneBin, port, token, label, cacheSizeGB, comCache }) {
+  /** Clears what an earlier run left at the folder. Refuses to touch a mount that is not ours. */
+  async _recoverMount(alvo) {
+    const entry = await mountEntry(alvo);
+    const pids = await leftoverRclones(alvo, this.cacheDir);
+    if (!entry && !pids.length) return;
+    if (entry && !pids.length && !(entry.type === 'fuse.rclone' && await isDeadMount(alvo))) {
+      throw new Error(`The folder ${alvo} is already in use by another mount (${entry.type}). Unmount it first, or close the other program that uses it.`);
+    }
+    this.log('Mount left by an earlier run found at', alvo, '- cleaning it up first.');
+    if (entry) await this._detach(alvo);
+    for (const pid of pids) { try { process.kill(pid, 'SIGTERM'); } catch {} }
+    if (!await waitUntil(() => !pids.some(processAlive), EXIT_WAIT_MS)) {
+      for (const pid of pids) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+      await waitUntil(() => !pids.some(processAlive), EXIT_WAIT_MS);
+    }
+    if (await isMounted(alvo)) await this._detach(alvo);
+    if (await isMounted(alvo)) throw new Error(`Could not clean up the old mount at ${alvo}. Run: fusermount3 -uz "${alvo}"`);
+  }
+
+  async _mountFuse({ mountPoint, rcloneBin, port, token, cacheSizeGB, comCache }) {
     fs.mkdirSync(this.cacheDir, { recursive: true });
     const tmpRclone = path.join(this.cacheDir, 'tmp');
     fs.mkdirSync(tmpRclone, { recursive: true });
@@ -185,21 +240,16 @@ class Mounter {
       '--low-level-retries=20',
       '--transfers=2',
       `--cache-dir=${this.cacheDir}`,
-      `--volname=${label || 'Tele2Drive'}`,
       '--log-level=NOTICE',
       '--no-checksum',
       `--config=${this._emptyConf()}`,
     ];
-    let rc = null;
-    const rcEnv = {};
-    if (comCache) {
-      const rcPort = await portaLivre();
-      const rcUser = 'tele2drive';
-      const rcPass = require('crypto').randomBytes(16).toString('hex');
-      args.push('--rc', `--rc-addr=127.0.0.1:${rcPort}`);
-      rcEnv.RCLONE_RC_USER = rcUser; rcEnv.RCLONE_RC_PASS = rcPass;
-      rc = { url: `http://127.0.0.1:${rcPort}`, auth: 'Basic ' + Buffer.from(`${rcUser}:${rcPass}`).toString('base64') };
-    }
+    const rcPort = await portaLivre();
+    const rcUser = 'tele2drive';
+    const rcPass = crypto.randomBytes(16).toString('hex');
+    args.push('--rc', `--rc-addr=127.0.0.1:${rcPort}`);
+    const rcEnv = { RCLONE_RC_USER: rcUser, RCLONE_RC_PASS: rcPass };
+    const rc = { url: `http://127.0.0.1:${rcPort}`, auth: 'Basic ' + Buffer.from(`${rcUser}:${rcPass}`).toString('base64') };
     this.log('Mounting with rclone at', mountPoint, comCache ? '(with disk cache)' : '(direct upload, short cache only for read/write opens)');
     const proc = spawn(rcloneBin || this._resolveRclone(), args, {
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -207,10 +257,10 @@ class Mounter {
       env: { ...process.env, TMPDIR: tmpRclone, TEMP: tmpRclone, TMP: tmpRclone, RCLONE_WEBDAV_BEARER_TOKEN: token, ...rcEnv },
     });
     this.proc = proc;
-    this.rc = rc;
-    this._pendingMount = mountPoint;
+    this.rc = comCache ? rc : null;
+    this._queueRc = rc;
     let lastErr = '';
-    const RUIDO = /can't change size without --vfs-cache-mode|is recommended for this remote|symlinks not supported|have no hashes in common/i;
+    const RUIDO = /can't change size without --vfs-cache-mode|is recommended for this remote|symlinks not supported|have no hashes in common|Serving remote control on/i;
     const onData = (d) => {
       for (const s of d.toString().split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) {
         if (RUIDO.test(s)) continue;
@@ -221,52 +271,94 @@ class Mounter {
     proc.stdout.on('data', onData);
     proc.stderr.on('data', onData);
     let exited = false;
-    proc.on('exit', (code) => {
+    const ended = (why) => {
+      if (exited) return;
       exited = true;
-      this.log('rclone exited with code', code);
-      if (this.proc === proc) {
-        this.proc = null; this.mode = null; this.mountPoint = null; this.letter = null; this.rc = null;
-        if (this.onUnexpectedExit) this.onUnexpectedExit(code);
-      }
-    });
+      this.log(why);
+      if (this.proc !== proc) return; // unmount() is already taking care of it
+      const wasMounted = !!this.mountPoint;
+      this._clear();
+      if (!wasMounted) return;
+      // A crashed rclone leaves a dead mount behind, and every program that opens it gets an error.
+      isDeadMount(mountPoint)
+        .then((dead) => (dead ? this._detach(mountPoint) : null))
+        .finally(() => { if (this.onUnexpectedExit) this.onUnexpectedExit(); });
+    };
+    // Without an 'error' listener a binary that cannot start would take the whole app down.
+    proc.on('error', (e) => { lastErr = e.message; ended(`rclone failed to start: ${e.message}`); });
+    proc.on('exit', (code, signal) => ended(`rclone exited with ${signal ? `signal ${signal}` : `code ${code}`}`));
     const deadline = Date.now() + this.mountTimeoutMs;
     while (Date.now() < deadline) {
       if (exited) throw new Error('rclone could not mount: ' + lastErr);
-      if (await isMounted(mountPoint)) {
+      if (await isMounted(mountPoint) && !exited) {
         this.mode = 'rclone';
         this.mountPoint = mountPoint;
         this.letter = mountPoint;
         return { mode: 'rclone', mountPoint, letter: mountPoint };
       }
-      await sleep(500);
+      await sleep(250);
     }
     this.mountPoint = mountPoint;
     await this.unmount();
     throw new Error(`Timed out waiting for the folder to appear after ${Math.round(this.mountTimeoutMs / 1000)}s. ${lastErr}`.trim());
   }
 
-  async _forceUnmount(mountPoint) {
-    await run('fusermount3', ['-u', mountPoint], { timeout: 8000 });
-    if (await isMounted(mountPoint)) await run('fusermount', ['-u', mountPoint], { timeout: 8000 });
-    if (await isMounted(mountPoint)) await run('umount', [mountPoint], { timeout: 8000 });
+  _clear() { this.proc = null; this.mode = null; this.mountPoint = null; this.letter = null; this.rc = null; this._queueRc = null; }
+
+  /**
+   * Unmounts the folder. When a program still has it open the normal unmount is refused; then it
+   * is detached (-z): it disappears now and the kernel frees it when that program lets go.
+   */
+  async _detach(mountPoint) {
+    const fusermount = findFusermount();
+    if (!fusermount) return;
+    const r = await run(fusermount, ['-u', mountPoint], { timeout: 8000 });
+    if (r.ok || !await isMounted(mountPoint)) return;
+    this.log('The folder is still open in another program; detaching it.', r.out.trim());
+    await run(fusermount, ['-uz', mountPoint], { timeout: 8000 });
+  }
+
+  /**
+   * Files saved a moment ago wait a few seconds in rclone before they are sent: let them finish.
+   * rclone's own queue is not enough to tell, because the kernel hands a file over some time after
+   * the program closed it. Its metadata is: a file is "Dirty" there from the first write until it
+   * was sent.
+   */
+  async _drain() {
+    const stats = this.mountPoint && await this._rc(this._queueRc, 'vfs/stats');
+    const metaDir = stats && stats.diskCache && stats.diskCache.pathMeta;
+    if (!metaDir) return;
+    let pending = [];
+    try {
+      pending = (await fs.promises.readdir(metaDir, { withFileTypes: true, recursive: true }))
+        .filter((e) => e.isFile()).map((e) => path.join(e.parentPath || e.path, e.name));
+    } catch (e) { if (e.code !== 'ENOENT') this.log('Could not check for unsent files:', e.message); }
+    const sent = async () => {
+      const left = [];
+      for (const f of pending) if (await isUnsent(f)) left.push(f);
+      pending = left;
+      return !this.proc || !pending.length;
+    };
+    if (await sent()) return;
+    this.log(`Waiting for ${pending.length} file(s) to be sent before unmounting...`);
+    if (!await waitUntil(sent, DRAIN_WAIT_MS)) this.log(`${pending.length} file(s) were not sent in time. They are not on Telegram: copy them again.`);
   }
 
   async unmount() {
-    const mountPoint = this.mountPoint || this._pendingMount;
-    this._pendingMount = null;
-    if (mountPoint) await this._forceUnmount(mountPoint);
-    if (this.proc) {
-      const p = this.proc;
-      this.proc = null;
-      try { p.kill('SIGTERM'); } catch {}
-      await sleep(400);
-      try { p.kill('SIGKILL'); } catch {}
+    await this._drain();
+    const proc = this.proc;
+    const mountPoint = this.mountPoint;
+    this._clear(); // from here on the exit of rclone is expected
+    if (mountPoint && await isMounted(mountPoint)) await this._detach(mountPoint);
+    if (proc && proc.pid) {
+      const gone = () => proc.exitCode !== null || proc.signalCode !== null;
+      for (const signal of ['SIGTERM', 'SIGKILL']) {
+        if (gone()) break;
+        try { proc.kill(signal); } catch {}
+        await waitUntil(gone, EXIT_WAIT_MS);
+      }
     }
-    if (mountPoint && await isMounted(mountPoint)) await this._forceUnmount(mountPoint);
-    this.mode = null;
-    this.mountPoint = null;
-    this.letter = null;
-    this.rc = null;
+    if (mountPoint && await isMounted(mountPoint)) await this._detach(mountPoint);
   }
 }
 
@@ -279,9 +371,16 @@ function portaLivre() {
   });
 }
 
-function winfspInstalled() {
-  return fs.existsSync('/dev/fuse') && !!findFusermount();
+/** Why FUSE cannot be used here, in words the user can act on; null when it can. */
+function fuseProblem() {
+  if (!fs.existsSync('/dev/fuse')) return '/dev/fuse does not exist. Install fuse3 (e.g. sudo apt install fuse3) and load the kernel module (sudo modprobe fuse).';
+  try { fs.accessSync('/dev/fuse', fs.constants.R_OK | fs.constants.W_OK); }
+  catch { return 'your user cannot open /dev/fuse. Check its permissions (ls -l /dev/fuse).'; }
+  if (!findFusermount()) return 'fusermount3 was not found. Install fuse3 (e.g. sudo apt install fuse3).';
+  return null;
 }
+
+function winfspInstalled() { return !fuseProblem(); }
 async function freeLetters() { return []; }
 async function driveExists(mountPoint) { return isMounted(mountPoint || DEFAULT_MOUNT); }
 
@@ -292,6 +391,8 @@ module.exports = {
   driveExists,
   limparCacheAntigo,
   isMounted,
+  mountEntry,
+  fuseProblem,
   findInPath,
   findFusermount,
   DEFAULT_MOUNT,
