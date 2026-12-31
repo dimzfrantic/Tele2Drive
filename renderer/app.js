@@ -2,6 +2,29 @@
 const $ = (id) => document.getElementById(id);
 const api = window.api;
 let estado = null;
+// The page is written for Windows: on macOS swap the words a Mac user would not recognise.
+let textosMac = false;
+function adaptarTextosMac() {
+  if (textosMac) return;
+  textosMac = true;
+  const trocas = [
+    ['Start with Windows (minimized to the tray)', 'Start at login (stays in the menu bar)'],
+    ['Drive name (shown in File Explorer)', 'Drive name (shown in Finder)'],
+    [' Needs WinFsp.', ''],
+    ['what Windows uses for', 'what Finder uses for'],
+    ['show up in Explorer', 'show up in Finder'],
+    ['appears in Explorer', 'appears in Finder'],
+    ['Windows keeps all of it', 'macOS keeps all of it'],
+  ];
+  const nos = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (nos.nextNode()) {
+    const n = nos.currentNode;
+    if (/^(SCRIPT|STYLE)$/.test(n.parentNode.nodeName)) continue;
+    let t = n.nodeValue;
+    for (const [de, para] of trocas) t = t.split(de).join(para);
+    if (t !== n.nodeValue) n.nodeValue = t;
+  }
+}
 const sPlatformPasta = () => !!(estado && (estado.platform === 'darwin' || estado.platform === 'linux'));
 let telaAtual = 'unidade';
 let aba = 'qr';
@@ -85,6 +108,7 @@ function render(s) {
   const m = s.mounted;
   $('disco').classList.toggle('montado', !!m);
   const pasta = s.platform === 'darwin' || s.platform === 'linux';
+  if (s.platform === 'darwin') adaptarTextosMac();
   const nome = s.driveName || 'Tele2Drive';
   $('discoTitulo').textContent = m ? (pasta ? nome : `${nome} (${m.letter}:)`) : nome;
   $('discoSub').textContent = m ? (pasta ? `Mounted at ${m.path || s.mountPoint}` : 'Mounted — open it in File Explorer like a normal drive') : (logado ? 'Ready to mount' : 'Disconnected');

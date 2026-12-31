@@ -53,6 +53,7 @@
     "mac": {
       "icon": "assets/icon.png",
       "category": "public.app-category.utilities",
+      "compression": "normal",
       "identity": null,
       "target": [
         { "target": "dmg", "arch": ["arm64"] },
