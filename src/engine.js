@@ -717,13 +717,100 @@ class Engine {
     clearInterval(this._tBusca); clearInterval(this._tSync); clearTimeout(this._tSync1); clearInterval(this._tPastas); clearTimeout(this._tPastas1);
   }
 
+  _openCache() {
+    if (this.cache) return;
+    try {
+      const { SmartCache } = require('./smart-cache');
+      this.cache = new SmartCache({ dir: this._pastaCache(), config: this.config.smartCache, log: this.log });
+      this._scheduleCleanup();
+    } catch (e) { this.log('Smart Cache is off (reading straight from Telegram):', e.message); }
+  }
+
+  _closeCache() {
+    clearInterval(this._cacheTimer);
+    if (this.cache) this.cache.close();
+    this.cache = null;
+  }
+
+  _scheduleCleanup() {
+    clearInterval(this._cacheTimer);
+    this._cacheTimer = setInterval(() => { try { this.cache.cleanup(); } catch (e) { this.log('Cache cleanup failed:', e.message); } }, this.cache.cfg.cleanupSec * 1000);
+    if (this._cacheTimer.unref) this._cacheTimer.unref();
+  }
+
+  _chaveCache(node) {
+    const tags = (node.parts || []).map((x) => (x.chat ? `${x.chat.type}:${x.chat.id || ''}:${x.msgId}` : x.msgId));
+    const channel = this.config.channel ? this.config.channel.id : '';
+    return crypto.createHash('sha1').update(JSON.stringify([channel, tags, node.size])).digest('hex');
+  }
+
+  smartCacheInfo() {
+    const { normalize } = require('./shared/cache-policy');
+    return { config: normalize(this.config.smartCache), stats: this.cache ? this.cache.stats() : null, bypassed: this.config.modoEnvio === 'cache' };
+  }
+
+  setSmartCache(cfg) {
+    const { normalize } = require('./shared/cache-policy');
+    this.config.smartCache = normalize(cfg);
+    this.saveConfig(this.config);
+    if (this.cache) { this.cache.configure(this.config.smartCache); this._scheduleCleanup(); }
+    return this.smartCacheInfo();
+  }
+
+  cacheAction(action) {
+    if (this.cache) action === 'clear' ? this.cache.clear() : this.cache.cleanup();
+    return this.smartCacheInfo();
+  }
+
+  /** Folder listing, or a name search over the whole drive, with the local state of each file. */
+  browse({ dir = '/', query = '' } = {}) {
+    const q = String(query).trim().toLowerCase();
+    let items = [];
+    if (q) {
+      const walk = (d) => { for (const c of this.index.list(d)) { if (items.length >= 500) return; if (c.path.split('/').pop().toLowerCase().includes(q)) items.push(c); if (c.type === 'dir') walk(c.path); } };
+      walk('/');
+    } else items = this.index.list(dir);
+    return items.map((n) => ({
+      path: n.path, name: n.path.split('/').pop(), type: n.type, size: n.size || 0, mtime: n.mtime,
+      ...(n.type === 'file' && this.cache ? this.cache.info(this._chaveCache(n)) : {}),
+    })).sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
+  }
+
+  /** Saves a cloud file to a local path; the destination only appears once it is complete. */
+  async downloadTo(filePath, dest) {
+    const node = this.index.get(filePath);
+    if (!node || node.type !== 'file' || !this.server) throw new Error('File not available.');
+    if ((node.parts || []).some((x) => x.cx) && !(this.tg && this.tg.chave)) throw new Error('Enter the encryption password in Options first.');
+    const part = `${dest}.tele2drive-part`;
+    const t = this.server._track('baixando', filePath.split('/').pop(), node.size);
+    const out = await fs.promises.open(part, 'w');
+    try {
+      for await (const buf of this.server.readFile(node)) { await out.writeFile(buf); t.done += buf.length; this._emit(); }
+      await out.close();
+      await fs.promises.rename(part, dest);
+    } catch (e) {
+      await out.close().catch(() => {});
+      await fs.promises.rm(part, { force: true });
+      this.log('Download failed:', filePath, e.message);
+      throw e;
+    } finally { this.server._untrack(t); this._emit(); }
+  }
+
+  /** Uploads by copying into the mounted drive, so the existing upload path does the work. */
+  async uploadInto(dir, localFiles) {
+    if (!this.mounter.letter) throw new Error('Mount the drive before uploading.');
+    const root = this.mounter.mountPoint || `${this.mounter.letter}:\\`;
+    for (const file of localFiles) await fs.promises.copyFile(file, path.join(root, dir, path.basename(file)), fs.constants.COPYFILE_EXCL);
+  }
+
   async _startServer() {
     if (this.server) return;
+    this._openCache();
     this.token = crypto.randomBytes(24).toString('hex');
     const pa = this.pastas;
     this.server = new DriveServer({
       index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(),
-      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), cofreBloqueado: () => this._cofreBloqueado, canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
+      ganchos: { cache: () => (this.config.modoEnvio === 'cache' ? null : this.cache), chaveCache: (n) => this._chaveCache(n), chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), cofreBloqueado: () => this._cofreBloqueado, canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
     });
     await this.server.listen(0);
     this.log('Local server ready on port', this.server.port);
@@ -851,6 +938,7 @@ class Engine {
         this.config.pastaCache = nova || undefined;
         this.mounter.cacheDir = path.join(this._pastaCache(), 'cache');
         if (this.tg && this.tg.previas) { this.tg.previas.limpar().catch(() => {}); }
+        if (this.cache) { this.cache.clear(); this._closeCache(); this._openCache(); }
         remontar = remontar || this.config.modoEnvio === 'cache';
         this._trocarPrevias = true;
       }
@@ -902,6 +990,7 @@ class Engine {
   }
 
   async logout() {
+    if (this.cache) this.cache.clear(); // cached data belongs to the account signing out
     await this.shutdown();
     if (this.tg) { await this.tg.connect().catch(() => {}); await this.tg.logout(); await this.tg.disconnect(); }
     this.config.session = ''; this.config.channel = null; this.config.lastBackupMsgId = null; this.config.chaveCifra = ''; this.config.cifrar = false;
@@ -921,6 +1010,7 @@ class Engine {
     if (this.index.rev && this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; await this.backupNow().catch(() => {}); }
     try { this.index.saveNow(); } catch {}
     if (this.server) { await this.server.close(); this.server = null; }
+    this._closeCache();
     if (this.status === 'montado') this.status = 'conectado';
   }
 }

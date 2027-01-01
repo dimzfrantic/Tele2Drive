@@ -15,6 +15,7 @@
   </div>
   <nav>
     <button class="nav ativo" data-tela="unidade">Drive</button>
+    <button class="nav" data-tela="files">Files</button>
     <button class="nav" data-tela="sync">Sync</button>
     <button class="nav" data-tela="opcoes">Options</button>
     <button class="nav" data-tela="registro">Log</button>
@@ -164,6 +165,28 @@
     </div>
   </section>
 
+  <section id="telaFiles" class="tela oculto">
+    <h1>Files</h1>
+    <div class="cartao">
+      <div class="acoes"><button class="sec" id="fUp" type="button">Up</button><input id="fSearch" type="search" placeholder="Search the whole drive"><button class="prim" id="fUpload" type="button">Upload here</button></div>
+      <p class="dica caminho" id="fPath"></p>
+      <ul id="fList" class="files"></ul>
+      <p class="dica" id="fInfo"></p>
+    </div>
+    <div class="cartao">
+      <h2>Smart Cache</h2>
+      <p class="dica" id="cStats"></p>
+      <label class="chave"><input type="checkbox" id="cPersistent"> Keep slow downloads on disk</label>
+      <label>Slow download threshold (seconds)<input type="number" id="cThreshold" min="1"></label>
+      <label>Keep for (hours after last access)<input type="number" id="cTtl" min="1"></label>
+      <label>Maximum cache size (GB)<input type="number" id="cMax" min="0.1" step="0.1"></label>
+      <label>Small file size, removed immediately on close (MB)<input type="number" id="cSmall" min="0" step="0.5"></label>
+      <label>Cleanup interval (seconds)<input type="number" id="cCleanup" min="5"></label>
+      <p class="dica">The cache folder is set in Options.</p>
+      <div class="acoes"><button class="prim" id="cSave" type="button">Save</button><button class="sec" id="cRun" type="button">Clean expired</button><button class="sec" id="cClear" type="button">Clear cache</button></div>
+    </div>
+  </section>
+
   <section id="telaOpcoes" class="tela oculto">
     <h1>Options</h1>
     <div class="cartao">
@@ -271,5 +294,6 @@
   <span id="versaoApp">v0.11.3</span>
 </footer>
 <script type="module" src="app.js"></script>
+<script type="module" src="files.js"></script>
 </body>
 </html>

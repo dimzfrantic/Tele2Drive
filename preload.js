@@ -5,6 +5,12 @@ const call = (ch) => (...a) => ipcRenderer.invoke(ch, ...a);
 
 contextBridge.exposeInMainWorld('api', {
   estado: call('estado'),
+  browse: call('browse'),
+  smartCache: call('smartCache'),
+  saveSmartCache: call('saveSmartCache'),
+  cacheAction: call('cacheAction'),
+  downloadFile: call('downloadFile'),
+  uploadFiles: call('uploadFiles'),
   enviarCodigo: call('enviarCodigo'),
   entrar: call('entrar'),
   senha: call('senha'),

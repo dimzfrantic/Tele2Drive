@@ -375,6 +375,22 @@ function setAutoStart(enabled) {
     `[Desktop Entry]\nType=Application\nName=${label}\nExec="${execBin}" --oculto\nHidden=false\nNoDisplay=false\nX-GNOME-Autostart-enabled=true\n`
   );
 }
+ipcMain.handle('browse', wrap((o) => engine.browse(o)));
+ipcMain.handle('smartCache', wrap(() => engine.smartCacheInfo()));
+ipcMain.handle('saveSmartCache', wrap((c) => engine.setSmartCache(c)));
+ipcMain.handle('cacheAction', wrap((a) => engine.cacheAction(a)));
+ipcMain.handle('downloadFile', wrap(async (p) => {
+  const r = await dialog.showSaveDialog(win, { defaultPath: p.split('/').pop() });
+  if (r.canceled) return false;
+  await engine.downloadTo(p, r.filePath);
+  return true;
+}));
+ipcMain.handle('uploadFiles', wrap(async (dir) => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] });
+  if (r.canceled) return false;
+  await engine.uploadInto(dir, r.filePaths);
+  return true;
+}));
 ipcMain.handle('opcoes', wrap(() => ({
   autoMount: config.autoMount !== false,
   autoStart: getAutoStart(),
