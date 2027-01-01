@@ -32,3 +32,6 @@ indice-base.json
 chave-local.bin
 *.cred
 dados/
+
+# Accounts Manager build output
+tools/AccountsManager/*.exe
