@@ -268,6 +268,25 @@ class DriveServer {
     res.end(`<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:"><D:response><D:href>${esc(hrefOf(node.path, node.type === 'dir'))}</D:href><D:propstat><D:prop>${props}</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>`);
   }
 
+  /** Bytes [start, end] of a file, through the Smart Cache when one is active. */
+  async *readFile(node, start = 0, end = (node.size || 0) - 1) {
+    const fromCloud = async function* (storage, from, to) {
+      let partStart = 0;
+      for (const part of node.parts) {
+        const partEnd = partStart + part.size - 1;
+        if (partEnd >= from && partStart <= to) yield* storage.readRange(part, Math.max(from, partStart) - partStart, Math.min(to, partEnd) - partStart);
+        partStart += part.size;
+      }
+    }.bind(null, this.storage);
+    if (end < start) return;
+    const cache = this.ganchos.cache ? this.ganchos.cache() : null;
+    if (!cache) { yield* fromCloud(start, end); return; }
+    const key = this.ganchos.chaveCache(node);
+    const release = cache.open(key, { path: node.path, size: node.size });
+    try { yield* cache.read(key, node.size, start, end, fromCloud); }
+    finally { release(); }
+  }
+
   async _get(req, res, p) {
     const node = this.index.get(p);
     if (!node) { res.writeHead(404); return res.end(); }
@@ -308,21 +327,11 @@ class DriveServer {
     let aborted = false;
     res.on('close', () => { aborted = true; });
     try {
-      let partStart = 0;
-      for (const part of node.parts) {
-        const partEnd = partStart + part.size - 1;
-        if (partEnd >= start && partStart <= end) {
-          const s = Math.max(start, partStart) - partStart;
-          const e = Math.min(end, partEnd) - partStart;
-          for await (const buf of this.storage.readRange(part, s, e)) {
-            if (aborted) break;
-            t.done += buf.length;
-            if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); }
-            if (!res.write(buf)) await new Promise((r) => { const ok = () => { res.off('drain', ok); res.off('close', ok); r(); }; res.on('drain', ok); res.on('close', ok); });
-          }
-        }
+      for await (const buf of this.readFile(node, start, end)) {
         if (aborted) break;
-        partStart += part.size;
+        t.done += buf.length;
+        if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); }
+        if (!res.write(buf)) await new Promise((r) => { const ok = () => { res.off('drain', ok); res.off('close', ok); r(); }; res.on('drain', ok); res.on('close', ok); });
       }
       res.end();
     } catch (e) {

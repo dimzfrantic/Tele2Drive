@@ -146,3 +146,9 @@ details summary { cursor: pointer; color: var(--azul); font-size: 13px; margin-b
 #avisoWinfsp span { flex: 1 1 320px; }
 #listaPastas .conv { cursor: default; }
 #listaPastas button { padding: 6px 12px; font-size: 12px; }
+
+/* ---------- file browser ---------- */
+.files { list-style: none; margin: 0; padding: 0; max-height: 45vh; overflow: auto; }
+.files li { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--borda); }
+.files .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.files small { color: var(--suave); }
