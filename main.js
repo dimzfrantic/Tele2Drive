@@ -30,6 +30,8 @@ if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
 const dataDir = portableDir ? path.join(portableDir, 'Tele2Drive-dados') : path.join(app.getPath('userData'), 'dados');
 fs.mkdirSync(dataDir, { recursive: true });
+// Session, local key and index (file names) live here: keep other users of the computer out.
+if (pasta) { try { fs.chmodSync(dataDir, 0o700); } catch {} }
 const configFile = path.join(dataDir, 'config.json');
 const rcloneName = pasta ? 'rclone' : 'rclone.exe';
 const rclonePath = app.isPackaged ? path.join(process.resourcesPath, 'vendor', rcloneName) : path.join(__dirname, 'vendor', rcloneName);
@@ -123,6 +125,7 @@ function registrarPastaCache(cfg) {
 let win = null;
 let tray = null;
 let engine = null;
+const avisar = (body) => { if (Notification.isSupported()) new Notification({ title: 'Tele2Drive', body, icon: iconPath }).show(); };
 let quitting = false;
 let config = {};
 
@@ -160,9 +163,7 @@ function createWindow() {
     if (!config.trayHintShown && tray) {
       if (process.platform === 'win32' && tray.displayBalloon) {
         tray.displayBalloon({ title: 'Tele2Drive', content: 'Still running here in the tray. The drive stays mounted.', iconType: 'info' });
-      } else if (Notification.isSupported()) {
-        new Notification({ title: 'Tele2Drive', body: 'Still running here in the tray. The drive stays mounted.', icon: iconPath }).show();
-      }
+      } else avisar('Still running here in the tray. The drive stays mounted.');
       config.trayHintShown = true; saveConfig(config);
     }
   });
@@ -238,8 +239,9 @@ async function autoMount() {
     } catch (e) {
       if (i === AUTO_MOUNT_TENTATIVAS) {
         engine.log(`Automatic mount failed after ${i} attempts: ${e.message}`);
-        if (tray && tray.displayBalloon) {
-          tray.displayBalloon({ title: 'Tele2Drive', content: pasta ? 'Could not mount the Tele2Drive folder. Open Tele2Drive and click Mount.' : `Could not mount drive ${config.letter || 'T'}:. Open Tele2Drive and click Mount.`, iconType: 'warning' });
+        if (pasta) avisar('Could not mount the Tele2Drive folder. Open Tele2Drive and click Mount.');
+        else if (tray && tray.displayBalloon) {
+          tray.displayBalloon({ title: 'Tele2Drive', content: `Could not mount drive ${config.letter || 'T'}:. Open Tele2Drive and click Mount.`, iconType: 'warning' });
         }
         return;
       }
@@ -253,7 +255,7 @@ async function autoMount() {
 async function quitApp() {
   const busy = engine && engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo');
   if (busy) {
-    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: 'Files are being sent to Telegram right now. If you quit, those copies are interrupted and Windows will warn that they did not finish: just copy them again later.' });
+    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: 'Files are being sent to Telegram right now. If you quit, those copies are interrupted: just copy them again later.' });
     if (r.response === 0) return;
   }
   quitting = true;
@@ -273,6 +275,13 @@ app.whenReady().then(async () => {
   });
   // depois de qualquer login (QR, telefone ou reconexão) monta a unidade sozinho
   engine.onLoggedIn = () => { if (config.autoMount !== false) autoMount(); };
+  // The file manager only shows a generic "could not copy": say what is missing (at most once a minute).
+  let recusaEm = 0;
+  engine.onEnvioRecusado = (motivo) => {
+    if (Date.now() - recusaEm < 60000) return;
+    recusaEm = Date.now();
+    avisar(motivo === 'escolher' ? 'Nothing was uploaded: open Tele2Drive and create your encryption password first.' : 'Nothing was uploaded: open Tele2Drive and enter your encryption password.');
+  };
   createWindow();
   const trayIcon = pasta ? nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray.png')) : nativeImage.createFromPath(iconPath);
   if (mac) trayIcon.setTemplateImage(false);

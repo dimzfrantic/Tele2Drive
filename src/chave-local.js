@@ -19,7 +19,7 @@ function chaveLocal(dataDir) {
     throw new Error('chaveLocal: systemd TPM credential present but unreadable — refusing to generate a new local key');
   }
   const k = crypto.randomBytes(32);
-  fs.writeFileSync(p, k);
+  fs.writeFileSync(p, k, { mode: 0o600 });
   return k;
 }
 

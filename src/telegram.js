@@ -47,6 +47,8 @@ function regiaoIconesPE(buf) {
   return null;
 }
 
+const SISTEMA = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] || process.platform;
+
 class TelegramStorage {
   constructor({ apiId, apiHash, session, log, cacheDir }) {
     this.apiId = Number(apiId);
@@ -58,7 +60,7 @@ class TelegramStorage {
       autoReconnect: true,
       deviceModel: 'Tele2Drive',
       appVersion: '0.11.3',
-      systemVersion: 'Windows',
+      systemVersion: SISTEMA,
     });
     this.client.setLogLevel('error');
     this.peer = null; // InputPeerChannel
@@ -842,7 +844,7 @@ async function validarChave(apiId, apiHash) {
   if (!Number.isInteger(id) || id <= 0) throw new Error('api_id must be a number.');
   if (!/^[0-9a-f]{32}$/.test(hash)) throw new Error('api_hash must be 32 hexadecimal characters (0-9, a-f).');
   const c = new TelegramClient(new StringSession(''), id, hash, {
-    connectionRetries: 1, autoReconnect: false, deviceModel: 'Tele2Drive', appVersion: '0.11.3', systemVersion: 'Windows',
+    connectionRetries: 1, autoReconnect: false, deviceModel: 'Tele2Drive', appVersion: '0.11.3', systemVersion: SISTEMA,
   });
   c.setLogLevel('error');
   try {

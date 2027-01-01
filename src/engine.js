@@ -230,10 +230,25 @@ class Engine {
     } catch {}
   }
 
+  /** Uploads are encrypted unless the person explicitly turned it off. */
+  _querCifrar() { return this.config.cifrar !== false; }
+
+  /**
+   * Why uploads must wait, or null when they may go. Never falls back to plaintext on its own:
+   * 'trancado' = a vault exists but its key is not readable here (new computer, locked keyring);
+   * 'escolher' = no password created yet and the person did not opt out.
+   */
+  _envioBloqueado() {
+    if (this._cofreBloqueado) return 'trancado';
+    if (!this._querCifrar() || (this.tg && this.tg.chave)) return null;
+    return this.index.meta.cifra ? 'trancado' : 'escolher';
+  }
+
   _cifraInfo() {
     const cofre = this.index.meta.cifra;
-    const temChave = !!(this.tg && this.tg.chave);
-    return { ligado: !!this.config.cifrar && temChave, existe: !!cofre, desbloqueada: temChave, precisaSenha: !!cofre && !temChave };
+    // a key that cannot open the channel's newest snapshot is not the account's key: ask for the password
+    const temChave = !!(this.tg && this.tg.chave) && !this._cofreBloqueado;
+    return { ligado: this._querCifrar() && temChave, existe: !!cofre, desbloqueada: temChave, precisaSenha: !!cofre && !temChave, bloqueio: this._envioBloqueado() };
   }
 
   _guardarChave(k) {
@@ -244,7 +259,11 @@ class Engine {
   /** Liga a criptografia dos próximos envios. 1ª vez cria a chave; depois só confere a senha. */
   async ligarCifra(senha) {
     if (!this.tg) throw new Error('Sign in to Telegram first.');
-    await this.buscarMudancas().catch(() => {}); // outro PC pode já ter criado a chave
+    // Another computer may have created the key already. Creating a second one would leave the files
+    // encrypted with the first unreadable, so a new key needs a successful look at the channel.
+    try { await this.buscarMudancas(); } catch (e) {
+      if (!this.index.meta.cifra) throw new Error(`Could not check the channel for an existing encryption key (${e.errorMessage || e.message}). Try again in a moment.`);
+    }
     let k;
     if (this.index.meta.cifra && this.tg.chave && !senha) k = this.tg.chave; // já desbloqueada neste PC
     else if (this.index.meta.cifra) k = cifra.abrirCofre(this.index.meta.cifra, senha);
@@ -256,6 +275,7 @@ class Engine {
       this.log('Encryption key created. Keep the password: without it nobody can open the encrypted files.');
     }
     this._guardarChave(k);
+    if (senha) this._cofreBloqueado = false;
     this.config.cifrar = true;
     this.saveConfig(this.config);
     this.log('Encryption on: the next uploaded files are encrypted.');
@@ -276,6 +296,7 @@ class Engine {
     if (!this.index.meta.cifra) throw new Error('No encrypted files in this account.');
     this._guardarChave(cifra.abrirCofre(this.index.meta.cifra, senha));
     this._cofreBloqueado = false;
+    this.config.cifrar = true; // the account uses encryption: what goes up from here is encrypted too
     this.saveConfig(this.config);
     this.log('Encryption password accepted: the encrypted files open on this computer now.');
     this._emit();
@@ -461,6 +482,7 @@ class Engine {
     await this._loadIndex(ch.created);
     this._carregarChave();
     if (this.index.meta.cifra && !this.tg.chave) this.log('This account has encrypted files: enter the password in Options > Encryption to open them on this computer.');
+    else if (this._envioBloqueado() === 'escolher') this.log('Create an encryption password in Options > Encryption to start uploading.');
     this.status = 'conectado';
     await this._startServer();
     this._iniciarTimers();
@@ -723,7 +745,7 @@ class Engine {
     const pa = this.pastas;
     this.server = new DriveServer({
       index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(),
-      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), cofreBloqueado: () => this._cofreBloqueado, canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
+      ganchos: { chaveCifra: () => (this._querCifrar() && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), cofreBloqueado: () => this._envioBloqueado(), aoRecusar: (m) => { if (this.onEnvioRecusado) this.onEnvioRecusado(m); }, canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
     });
     await this.server.listen(0);
     this.log('Local server ready on port', this.server.port);
@@ -904,7 +926,7 @@ class Engine {
   async logout() {
     await this.shutdown();
     if (this.tg) { await this.tg.connect().catch(() => {}); await this.tg.logout(); await this.tg.disconnect(); }
-    this.config.session = ''; this.config.channel = null; this.config.lastBackupMsgId = null; this.config.chaveCifra = ''; this.config.cifrar = false;
+    this.config.session = ''; this.config.channel = null; this.config.lastBackupMsgId = null; this.config.chaveCifra = ''; delete this.config.cifrar;
     if (this.tg) this.tg.chave = null;
     this.saveConfig(this.config);
     try { fs.rmSync(path.join(this.dataDir, 'indice.json'), { force: true }); } catch {}

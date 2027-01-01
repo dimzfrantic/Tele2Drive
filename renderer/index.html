@@ -81,6 +81,11 @@
   <!-- Panel -->
   <section id="telaUnidade" class="tela oculto">
     <div class="aviso beta">⚠️ <b>Beta version.</b> Tele2Drive is still being tested: only use it with files you have a copy of somewhere else. Don't put your only personal or important files here for now.</div>
+    <div class="aviso cifra oculto" id="avisoCifra">
+      <span id="txtAvisoCifra"></span>
+      <button class="prim" id="btCifraIr"></button>
+      <button class="sec" id="btCifraRecusar">Upload without encryption</button>
+    </div>
     <div class="disco" id="disco">
       <div class="disco-icone"><img src="../assets/icon.png" alt=""></div>
       <div class="disco-info">
@@ -107,7 +112,7 @@
     <div class="cartao">
       <h2>Transfers</h2>
       <div id="atividade" class="atividade"><p class="vazio">No transfers right now.</p></div>
-      <p class="dica" id="avisoTransf">Files in this list are not on Telegram yet. With disk cache they show up in Explorer before the upload finishes, so keep the original until the list is empty.</p>
+      <p class="dica" id="avisoTransf">Files in this list are not on Telegram yet. With disk cache they show up in <span class="so-win">Explorer</span><span class="so-pasta">the folder</span> before the upload finishes, so keep the original until the list is empty.</p>
     </div>
     <div class="aviso oculto" id="avisoWinfsp">
       <span id="txtAvisoWinfsp">The <b>WinFsp</b> component is missing: without it the drive only accepts files up to 50 MB. It ships with Tele2Drive, just install it (Windows will ask for permission).</span>
@@ -168,34 +173,34 @@
     <h1>Options</h1>
     <div class="cartao">
       <label class="chave"><input type="checkbox" id="optAutoMount"> Mount the drive automatically on startup</label>
-      <label class="chave"><input type="checkbox" id="optAutoStart"> Start with Windows (minimized to the tray)</label>
-      <label>Drive name (shown in File Explorer)<input id="optDriveName" type="text" maxlength="32" placeholder="Tele2Drive"></label>
-      <p class="dica">Saving a new name remounts the drive. It does not rename the Telegram channel. Needs WinFsp.</p>
+      <label class="chave"><input type="checkbox" id="optAutoStart"> <span class="so-win">Start with Windows</span><span class="so-pasta">Start when you log in</span> (minimized to the tray)</label>
+      <label>Drive name<input id="optDriveName" type="text" maxlength="32" placeholder="Tele2Drive"></label>
+      <p class="dica">Saving a new name remounts the drive. It does not rename the Telegram channel.<span class="so-win"> Needs WinFsp.</span></p>
       <h2>How copies go to Telegram</h2>
       <label class="chave opcao"><input type="radio" name="modoEnvio" value="direto"><span><b>Direct upload (recommended)</b><br><small>The file goes straight to Telegram while you copy. A short local cache is used only when a program opens a file for reading and writing. The copy window moves at the real upload pace, so it can take longer.</small></span></label>
-      <label class="chave opcao"><input type="radio" name="modoEnvio" value="cache"><span><b>With disk cache</b><br><small>The copy finishes fast and the upload continues in the background. It also lets you edit files right on the drive (Word, Excel). It uses space in the cache folder. The file appears in Explorer before it reaches Telegram: keep the original until it leaves the Transfers list.</small></span></label>
+      <label class="chave opcao"><input type="radio" name="modoEnvio" value="cache"><span><b>With disk cache</b><br><small>The copy finishes fast and the upload continues in the background. It also lets you edit files right on the drive (Word, Excel). It uses space in the cache folder. The file appears in <span class="so-win">Explorer</span><span class="so-pasta">the folder</span> before it reaches Telegram: keep the original until it leaves the Transfers list.</small></span></label>
       <label id="lblCache" class="oculto">Maximum upload cache size (GB)<input id="optCache" type="number" min="1" max="500"></label>
       <div id="acoesCache" class="acoes oculto"><button class="sec" id="btLimparCache" type="button">Delete upload cache</button></div>
       <h2>Read cache (icons and thumbnails)</h2>
-      <p class="dica">Stores only the beginning of each file (what Windows uses for thumbnails and file information), so folders open fast. Choose how much space it may use.</p>
+      <p class="dica">Stores only the beginning of each file (what <span class="so-win">Windows</span><span class="so-pasta">the file manager</span> uses for thumbnails and file information), so folders open fast. Choose how much space it may use.</p>
       <label>Maximum size<select id="optPrevias">
         <option value="0">Off (nothing is stored)</option><option value="256">256 MB</option><option value="512">512 MB</option><option value="1024">1 GB</option>
         <option value="2048">2 GB</option><option value="5120">5 GB</option><option value="10240">10 GB</option>
       </select></label>
       <p class="dica" id="infoPrevias"></p>
       <h2>Cache folder</h2>
-      <p class="dica">To avoid filling drive C:, put the cache on another drive (e.g. D:).</p>
+      <p class="dica"><span class="so-win">To avoid filling drive C:, put the cache on another drive (e.g. D:).</span><span class="so-pasta">To avoid filling your home folder, put the cache on another disk.</span></p>
       <p class="dica caminho" id="infoPastaCache"></p>
       <div class="acoes"><button class="sec" id="btPastaCache">Choose another folder...</button><button class="sec" id="btPastaPadrao">Use the default folder</button></div>
       <h2>Icons and thumbnails</h2>
       <label class="chave"><input type="checkbox" id="optMiniaturas"> Preload icons and thumbnails for the whole drive in the background</label>
-      <p class="dica">Prepares little by little, without getting in the way, the icons of programs and the thumbnails of photos, videos, PDFs, books and documents. Windows keeps all of it, so folders open with the icons ready — even after a restart. The folder you open goes first.</p>
+      <p class="dica">Prepares little by little, without getting in the way, the icons of programs and the thumbnails of photos, videos, PDFs, books and documents. <span class="so-win">Windows</span><span class="so-pasta">The system</span> keeps all of it, so folders open with the icons ready — even after a restart. The folder you open goes first.</p>
       <p class="dica" id="infoMiniaturas"></p>
       <div class="acoes"><button class="prim" id="btSalvarOpc">Save</button><button class="sec" id="btLimparPrevias">Clear read cache</button></div>
     </div>
     <div class="cartao">
-      <h2>File encryption (optional)</h2>
-      <p class="dica">Comes turned off. When you turn it on, every file you upload is <b>encrypted here on your computer</b> (AES-256) before going to Telegram. There it stays as a scrambled file with a random name: <b>nobody can open it</b>, not even Telegram itself, nor anyone who gets into your account. It only opens through Tele2Drive, with your account and your encryption password.</p>
+      <h2>File encryption</h2>
+      <p class="dica">Every file you upload is <b>encrypted here on your computer</b> (AES-256) before going to Telegram, and decrypted here when you open or copy it back. On Telegram it stays as a scrambled file with a random name: <b>nobody can open it</b>, not even Telegram itself, nor anyone who gets into your account. It only opens through Tele2Drive, with your account and your encryption password.</p>
       <div class="aviso">If you forget that password, the encrypted files cannot be recovered by anyone. And they don't open in the Telegram app on your phone, only through Tele2Drive. Files already in the drive don't change: it applies to the next uploads.</div>
       <p class="dica" id="cifraStatus"></p>
       <div id="cifraNova" class="oculto">

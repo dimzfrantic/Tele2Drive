@@ -1,7 +1,7 @@
 {
   "name": "tele2drive",
   "version": "0.11.3",
-  "description": "Tele2Drive - use Telegram as an unlimited drive on Windows",
+  "description": "Tele2Drive - use Telegram as an unlimited, encrypted drive",
   "main": "main.js",
   "author": "dimzfrantic",
   "homepage": "https://github.com/dimzfrantic/Tele2Drive",
@@ -10,13 +10,13 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node test/test-envio-cifra.js && node test/test-sync.js && node test/test-pastas.js && node test/test-pastas-partes.js && node test/test-login-cache.js && node test/test-icones.js && node test/test-parent-folder.js && node test/test-atualizacao.js && node test/test-flood-wait.js && node test/test-cache-cleanup.js && node test/test-pastas-retry.js && node test/test-pastas-scan.js && node test/test-cancel.js && node test/test-hardening.js && node test/test-bigfile.js && node test/test-mount-linux.js && node test/test-drive.js && node test/test-drive-name.js && node test/test-pin-servico.js && node test/test-device-tag.js && node test/test-unadopt.js && node test/test-indice-cifrado.js && node test/test-privacidade.js && node test/test-edit-about.js",
+    "test": "node test/test-envio-cifra.js && node test/test-cifra-padrao.js && node test/test-sync.js && node test/test-pastas.js && node test/test-pastas-partes.js && node test/test-login-cache.js && node test/test-icones.js && node test/test-parent-folder.js && node test/test-atualizacao.js && node test/test-flood-wait.js && node test/test-cache-cleanup.js && node test/test-pastas-retry.js && node test/test-pastas-scan.js && node test/test-cancel.js && node test/test-hardening.js && node test/test-bigfile.js && node test/test-mount-linux.js && node test/test-drive.js && node test/test-drive-name.js && node test/test-pin-servico.js && node test/test-device-tag.js && node test/test-unadopt.js && node test/test-indice-cifrado.js && node test/test-privacidade.js && node test/test-edit-about.js",
     "test:ui": "electron build/verify-login-flow.js && electron build/verify-update-banner.js",
     "cli": "node tools/cli.js",
     "dist": "npm run dist:personal && npm run dist:public",
     "dist:mac": "electron-builder --mac dmg zip --arm64",
-    "dist:linux": "electron-builder --linux AppImage deb tar.gz",
-    "dist:linux:public": "electron-builder --linux AppImage deb tar.gz --config build/public.config.js",
+    "dist:linux": "node build/fetch-rclone-linux.js --if-missing && electron-builder --linux AppImage deb tar.gz",
+    "dist:linux:public": "node build/fetch-rclone-linux.js --if-missing && electron-builder --linux AppImage deb tar.gz --config build/public.config.js",
     "dist:win": "electron-builder --win nsis portable",
     "clean": "node build/limpar.js",
     "dist:personal": "node build/limpar-dist.js && electron-builder --win nsis portable && node build/limpar-dist.js && node build/limpar.js",
@@ -81,7 +81,16 @@
     },
     "deb": {
       "depends": [
-        "fuse3 | fuse"
+        "fuse3 | fuse",
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0"
       ]
     },
     "nsis": {

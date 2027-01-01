@@ -62,6 +62,10 @@ function sha256File(filePath) {
 }
 
 (async () => {
+  if (process.argv.includes('--if-missing') && fs.existsSync(outBin)) {
+    console.log(`Already there: ${outBin}`);
+    return;
+  }
   fs.mkdirSync(vendorDir, { recursive: true });
   const versionRaw = (await fetchText(`${baseUrl}/version.txt`)).trim();
   const match = versionRaw.match(/v\d+\.\d+\.\d+/);

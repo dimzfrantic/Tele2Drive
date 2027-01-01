@@ -85,10 +85,11 @@ function render(s) {
   const m = s.mounted;
   $('disco').classList.toggle('montado', !!m);
   const pasta = s.platform === 'darwin' || s.platform === 'linux';
+  document.body.classList.toggle('pasta', pasta);
   const nome = s.driveName || 'Tele2Drive';
   $('discoTitulo').textContent = m ? (pasta ? nome : `${nome} (${m.letter}:)`) : nome;
   $('discoSub').textContent = m ? (pasta ? `Mounted at ${m.path || s.mountPoint}` : 'Mounted — open it in File Explorer like a normal drive') : (logado ? 'Ready to mount' : 'Disconnected');
-  $('discoUso').textContent = `${fmt(s.stats.bytes)} used · unlimited space`;
+  $('discoUso').textContent = `${fmt(s.stats.bytes)} used · unlimited space` + (!s.cifra || s.cifra.bloqueio ? '' : s.cifra.ligado ? ' · 🔒 encrypted uploads' : ' · encryption off');
   $('btMontar').classList.toggle('oculto', !!m);
   $('btAbrir').classList.toggle('oculto', !m);
   $('btDesmontar').classList.toggle('oculto', !m);
@@ -111,7 +112,7 @@ function render(s) {
     const falta = !s.winfsp
       ? '<b>FUSE</b> is missing (/dev/fuse or fusermount3 not found). Install <code>fuse3</code> (e.g. <code>sudo apt install fuse3</code>) to mount the drive.'
       : !s.rclone
-        ? '<b>rclone</b> binary is missing. Install <code>rclone</code> or put it at <code>vendor/rclone</code> to mount the drive.'
+        ? '<b>rclone</b> is missing. Install it (e.g. <code>sudo apt install rclone</code>) to mount the drive.'
         : '';
     $('avisoWinfsp').classList.toggle('oculto', !falta);
     if (falta) $('txtAvisoWinfsp').innerHTML = falta;
@@ -315,10 +316,28 @@ function renderCifra(c) {
   $('cifraDesbloq').classList.toggle('oculto', !c.precisaSenha);
   $('cifraAtiva').classList.toggle('oculto', !(c.existe && c.desbloqueada));
   if (document.activeElement !== $('optCifrar')) $('optCifrar').checked = c.ligado;
-  $('cifraStatus').textContent = !c.existe ? 'Off.'
+  const criar = c.bloqueio === 'escolher';
+  $('avisoCifra').classList.toggle('oculto', !c.bloqueio);
+  $('txtAvisoCifra').textContent = criar
+    ? 'Create your encryption password to start uploading. Files are encrypted on this computer before they go to Telegram.'
+    : 'Uploads are paused: enter your encryption password to open and upload files on this computer.';
+  $('btCifraIr').textContent = criar ? 'Create password' : 'Enter password';
+  $('btCifraRecusar').classList.toggle('oculto', !criar);
+  $('cifraStatus').textContent = criar ? 'Waiting for a password: nothing is uploaded until you create one.'
+    : !c.existe ? 'Off: files go to Telegram without encryption.'
     : c.precisaSenha ? 'This account has encrypted files. Enter the password to open them on this computer.'
     : c.ligado ? '🔒 On: the next uploaded files are encrypted.' : 'Off for the next uploads (files already encrypted still open).';
 }
+$('btCifraIr').onclick = () => {
+  document.querySelector('.nav[data-tela="opcoes"]').click();
+  const campo = $(estado.cifra.bloqueio === 'escolher' ? 'cifraSenha1' : 'cifraSenhaDesbloq');
+  campo.scrollIntoView({ block: 'center' });
+  campo.focus();
+};
+$('btCifraRecusar').onclick = async () => {
+  if (!confirm('Without encryption, Telegram and anyone who gets into your account can open your files. Upload without encryption?')) return;
+  if (await chamar($('btCifraRecusar'), 'cifraDesligar')) toast('Files will be uploaded without encryption. You can turn it on in Options.');
+};
 const limpaSenhas = () => ['cifraSenha1', 'cifraSenha2', 'cifraSenhaDesbloq', 'cifraAtual', 'cifraNova1', 'cifraNova2'].forEach((id) => { $(id).value = ''; });
 $('btCifraLigar').onclick = async () => {
   if ($('cifraSenha1').value.length < 6) return toast('The password must be at least 6 characters.', true);
@@ -327,7 +346,7 @@ $('btCifraLigar').onclick = async () => {
   if (await chamar($('btCifraLigar'), 'cifraLigar', $('cifraSenha1').value)) { limpaSenhas(); toast('Encryption on.'); }
 };
 $('btCifraDesbloq').onclick = async () => {
-  if (await chamar($('btCifraDesbloq'), 'cifraDesbloquear', $('cifraSenhaDesbloq').value)) { limpaSenhas(); toast('Password accepted: the encrypted files open here now.'); }
+  if (await chamar($('btCifraDesbloq'), 'cifraDesbloquear', $('cifraSenhaDesbloq').value)) { limpaSenhas(); toast('Password accepted: files open here now, and uploads are encrypted.'); }
 };
 $('optCifrar').onchange = async () => {
   const r = await chamar(null, $('optCifrar').checked ? 'cifraLigar' : 'cifraDesligar', '');

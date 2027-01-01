@@ -339,6 +339,23 @@ class DriveServer {
     } finally { this._untrack(t); }
   }
 
+  /**
+   * Uploads are encrypted unless the person explicitly opted out. The cofreBloqueado hook says why
+   * there is no key to encrypt with: 'escolher' (no password created yet) or anything else truthy
+   * (the vault exists but is locked on this computer). Answers 403 and returns true when refused.
+   */
+  _recusarSemChave(req, res, p) {
+    const motivo = this.ganchos.cofreBloqueado && this.ganchos.cofreBloqueado();
+    if (!motivo) return false;
+    const escolher = motivo === 'escolher';
+    this.log(escolher ? 'Upload refused (no encryption password yet):' : 'Upload refused (vault locked):', p);
+    if (this.ganchos.aoRecusar) this.ganchos.aoRecusar(motivo);
+    req.resume();
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
+    res.end(escolher ? 'Create the encryption password in Tele2Drive first' : 'Vault locked: enter the encryption password to upload');
+    return true;
+  }
+
   async _put(req, res, p) {
     if (p === '/') { res.writeHead(405); return res.end(); }
     // Retry of an upload the user just cancelled: refuse with 403 (rclone treats 4xx as permanent and
@@ -353,6 +370,8 @@ class DriveServer {
         return res.end('Upload cancelled');
       }
     }
+    // Fail closed: without a usable key a plaintext PUT would hand over name AND content.
+    if (this._recusarSemChave(req, res, p)) return;
     let parent = this.index.get(parentOf(p));
     if (!parent || parent.type !== 'dir') {
       // Some clients (rclone in direct mode) can send the file before the folder's MKCOL lands.
@@ -371,14 +390,6 @@ class DriveServer {
     const total = cl !== undefined && /^\d+$/.test(cl) ? Number(cl) : null;
     const nPartes = total !== null ? Math.max(1, Math.ceil(total / this.partSize)) : null;
     const chave = this.ganchos.chaveCifra ? this.ganchos.chaveCifra() : null;
-    // o cofre existe no indice, mas a chave nao esta nesta maquina: um PUT em texto
-    // aberto entregaria nome E conteudo -- melhor um 403 honesto, como ja acontece na leitura
-    if (this.ganchos.cofreBloqueado && this.ganchos.cofreBloqueado()) {
-      this.log('Upload refused (vault locked):', p);
-      req.resume();
-      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
-      return res.end('Vault locked: enter the encryption password to upload');
-    }
     // A new copy of a file that failed before: drop the old failure entry from Transfers.
     for (const [fid, f] of this.falhas) if (f.name === name) this.falhas.delete(fid);
     let parts = [];
@@ -510,6 +521,9 @@ class DriveServer {
     if (this.index.get(p)) { res.writeHead(405); return res.end(); }
     const parent = this.index.get(parentOf(p));
     if (!parent) { res.writeHead(409); return res.end(); }
+    // Before the password exists a new folder would become a channel titled with its real name.
+    // (With a locked vault the title is already an opaque token, so that case may go on.)
+    if (this.ganchos.cofreBloqueado && this.ganchos.cofreBloqueado() === 'escolher' && this._recusarSemChave(req, res, p)) return;
     this.index.mkdir(p);
     if (this.ganchos.aoCriarPasta) this.ganchos.aoCriarPasta(p);
     res.writeHead(201);
