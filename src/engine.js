@@ -893,6 +893,10 @@ class Engine {
       const json = this.index.toJSON();
       const id = await this.tg.backupIndex(json);
       clearTimeout(this._backupTimer); this._backupTimer = null;
+      if (!id) {
+        // Vault is locked: backupIndex postponed the upload, keep the previous valid snapshot & msgId.
+        return;
+      }
       this.config.lastBackupMsgId = id;
       this.saveConfig(this.config);
       this._gravarBase(json);

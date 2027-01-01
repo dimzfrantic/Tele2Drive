@@ -65,34 +65,8 @@ async function dirIsEmpty(mountPoint) {
   }
 }
 
-/** Same cache cleanup as the other platforms: drop old rclone folders without a pending upload. */
-async function limparCacheAntigo(cacheDir, manter) {
-  const fsp = fs.promises;
-  const r = { apagados: 0, bytes: 0, mantidas: 0 };
-  const meta = path.join(cacheDir, 'vfsMeta'), dados = path.join(cacheDir, 'vfs');
-  let pastas = [];
-  try { pastas = await fsp.readdir(dados); } catch { return r; }
-  const tamanho = async (d) => { let t = 0; try { for (const e of await fsp.readdir(d, { withFileTypes: true, recursive: true })) if (e.isFile()) { try { t += (await fsp.stat(path.join(e.parentPath || e.path, e.name))).size; } catch {} } } catch {} return t; };
-  const temPendente = async (d) => {
-    try {
-      for (const e of await fsp.readdir(d, { withFileTypes: true, recursive: true })) {
-        if (!e.isFile()) continue;
-        const txt = await fsp.readFile(path.join(e.parentPath || e.path, e.name), 'utf8').catch(() => '');
-        if (/"Dirty":\s*true/.test(txt)) return true;
-      }
-    } catch {}
-    return false;
-  };
-  for (const p of pastas) {
-    if (manter && p === manter) continue;
-    if (await temPendente(path.join(meta, p))) { r.mantidas++; continue; }
-    r.bytes += await tamanho(path.join(dados, p));
-    await fsp.rm(path.join(dados, p), { recursive: true, force: true }).catch(() => {});
-    await fsp.rm(path.join(meta, p), { recursive: true, force: true }).catch(() => {});
-    r.apagados++;
-  }
-  return r;
-}
+/** Same fail-closed cache cleanup as Windows: drop old rclone folders only when verified clean. */
+const { limparCacheAntigo } = require('./mount');
 
 class Mounter {
   constructor({ rclonePath, cacheDir, log, timeoutMs }) {
