@@ -302,9 +302,16 @@ class TelegramStorage {
       async concluir(caption) {
         if (grande === null) grande = false;
         if (cif && recebido && !cancelado) { // disfarça o tamanho: lixo cifrado no fim, o índice guarda o tamanho lógico
-          const cap = Math.max(65536, Math.floor(recebido * 0.12));
-          const pad = 4096 + (crypto.randomBytes(4).readUInt32BE(0) % cap);
-          const lixo = crypto.randomBytes(pad); pend.push(lixo); pendTam += pad;
+          // Cap padding at 16 MiB (and keep the total under Telegram's 2000 MiB safe limit)
+          // so a 1900 MiB encrypted part never overflows 2 GB or allocates 200+ MB at once.
+          const MAX_PAD = 16 * 1024 * 1024;
+          const MAX_PART_BYTES = 2000 * 1024 * 1024;
+          const headroom = Math.max(0, MAX_PART_BYTES - recebido);
+          const cap = Math.min(headroom, Math.max(65536, Math.floor(recebido * 0.12)), MAX_PAD);
+          if (cap >= 4096) {
+            const pad = cap > 4096 ? 4096 + (crypto.randomBytes(4).readUInt32BE(0) % (cap - 4096)) : 4096;
+            const lixo = crypto.randomBytes(pad); pend.push(lixo); pendTam += pad;
+          }
         }
         await despejar(true);
         if (!conhecido && pendTam > 0) { // último pedaço: agora o total é conhecido
@@ -768,7 +775,14 @@ class TelegramStorage {
     };
     // Read recent channel timeline first (avoids Telegram server-side search indexing lag after upload)
     let best = achar(await this.floodWait.run('messages.GetHistory', () => this.client.getMessages(this.peer, { limit: 30 })));
-    if (!best) best = achar(await this.floodWait.run('messages.Search', () => this.client.getMessages(this.peer, { limit: 30, search: INDEX_FILE_NAME })));
+    if (!best) {
+      // Search across all known index filenames (plaintext and encrypted v1/v2) so an
+      // encrypted snapshot pushed past the latest 30 messages is still discovered.
+      for (const query of [INDEX_FILE_NAME, INDEX_FILE_CIFRADO, INDEX_FILE_CIFRADO_V1]) {
+        const cand = achar(await this.floodWait.run('messages.Search', () => this.client.getMessages(this.peer, { limit: 30, search: query })));
+        if (cand && (!best || cand.id > best.id)) best = cand;
+      }
+    }
     if (!best) return null;
     if (conhecido && best.id <= conhecido) return { msgId: best.id, igual: true };
     const buf = await this.floodWait.run('upload.GetFile(index)', () => this.client.downloadMedia(best, {}));

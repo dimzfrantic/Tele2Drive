@@ -226,6 +226,9 @@ class IndexStore {
     const src = this.get(from);
     if (!src) throw Object.assign(new Error('Source does not exist'), { code: 'ENOENT' });
     const dst = norm(to);
+    if ((keyOf(dst) + '/').startsWith(keyOf(from) + '/') && keyOf(dst) !== keyOf(from)) {
+      throw Object.assign(new Error('Cannot copy a folder into itself'), { code: 'EINVAL' });
+    }
     let removed = [];
     if (this.get(dst)) {
       if (!overwrite) throw Object.assign(new Error('Destination already exists'), { code: 'EEXIST' });

@@ -61,38 +61,11 @@ async function dirIsEmpty(mountPoint) {
 }
 
 /**
- * rclone creates a cache folder per mount (the address changes every time) and old ones
- * were never reused. Deletes old folders that have no pending upload ("Dirty").
+ * Same fail-closed cache cleanup as Windows, ignoring Finder metadata files (.DS_Store, .localized, ._*)
+ * which never finish uploading and should not pin an otherwise clean cache namespace.
  */
-async function limparCacheAntigo(cacheDir, manter) {
-  const fsp = fs.promises;
-  const r = { apagados: 0, bytes: 0, mantidas: 0 };
-  const meta = path.join(cacheDir, 'vfsMeta'), dados = path.join(cacheDir, 'vfs');
-  let pastas = [];
-  try { pastas = await fsp.readdir(dados); } catch { return r; }
-  const tamanho = async (d) => { let t = 0; try { for (const e of await fsp.readdir(d, { withFileTypes: true, recursive: true })) if (e.isFile()) { try { t += (await fsp.stat(path.join(e.parentPath || e.path, e.name))).size; } catch {} } } catch {} return t; };
-  const temPendente = async (d) => {
-    try {
-      for (const e of await fsp.readdir(d, { withFileTypes: true, recursive: true })) {
-        if (!e.isFile()) continue;
-        // Finder writes these locally. They never finish uploading, so they must not pin an old cache folder.
-        if (e.name === '.DS_Store' || e.name === '.localized' || e.name.startsWith('._')) continue;
-        const txt = await fsp.readFile(path.join(e.parentPath || e.path, e.name), 'utf8').catch(() => '');
-        if (/"Dirty":\s*true/.test(txt)) return true;
-      }
-    } catch {}
-    return false;
-  };
-  for (const p of pastas) {
-    if (manter && p === manter) continue;
-    if (await temPendente(path.join(meta, p))) { r.mantidas++; continue; }
-    r.bytes += await tamanho(path.join(dados, p));
-    await fsp.rm(path.join(dados, p), { recursive: true, force: true }).catch(() => {});
-    await fsp.rm(path.join(meta, p), { recursive: true, force: true }).catch(() => {});
-    r.apagados++;
-  }
-  return r;
-}
+const { limparCacheAntigo: limparCacheAntigoBase } = require('./mount');
+const limparCacheAntigo = (cacheDir, manter) => limparCacheAntigoBase(cacheDir, manter, { ignoreJunk: true });
 
 class Mounter {
   constructor({ rclonePath, cacheDir, log, timeoutMs }) {

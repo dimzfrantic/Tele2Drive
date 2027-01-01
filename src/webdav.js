@@ -5,7 +5,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { norm, parentOf, baseOf, tagParte: tagMsg } = require('./index-store');
+const { norm, keyOf, parentOf, baseOf, tagParte: tagMsg } = require('./index-store');
 
 const PART_SIZE = (parseInt(process.env.TELEDRIVE_PART_MB, 10) || 1900) * 1024 * 1024; // fati o upload em mensagens do Telegram; ajustavel via env, default historico 1900 MB
 const FAKE_TOTAL = 1024 ** 5; // 1 PB: o Windows mostra a unidade como "infinita"
@@ -343,9 +343,10 @@ class DriveServer {
     if (p === '/') { res.writeHead(405); return res.end(); }
     // Retry of an upload the user just cancelled: refuse with 403 (rclone treats 4xx as permanent and
     // stops retrying). One-shot: the next copy of the same path is accepted again.
-    const exp = this.cancelados.get(p);
+    const ck = keyOf(p);
+    const exp = this.cancelados.get(ck);
     if (exp) {
-      this.cancelados.delete(p);
+      this.cancelados.delete(ck);
       if (exp > Date.now()) {
         this.log('Upload cancelled (retry refused):', p);
         req.resume();
@@ -453,7 +454,7 @@ class DriveServer {
       if (canceladoUsuario) {
         const agora = Date.now();
         for (const [k, v] of this.cancelados) if (v <= agora) this.cancelados.delete(k);
-        this.cancelados.set(p, agora + this.carenciaCancelado);
+        this.cancelados.set(keyOf(p), agora + this.carenciaCancelado);
       }
       if (e.cancelado) this.log('Upload cancelled:', p);
       else {

@@ -48,7 +48,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * reaproveitadas: em versões anteriores isso enchia o disco C:. Apaga as pastas antigas que não têm
  * nenhum envio pendente ("Dirty"). Devolve {apagados, bytes, mantidas}.
  */
-async function limparCacheAntigo(cacheDir, manter) {
+async function limparCacheAntigo(cacheDir, manter, opts = {}) {
+  const ignoreJunk = !!opts.ignoreJunk;
+  const isJunk = (rel) => {
+    const base = path.posix.basename(rel);
+    return base === '.DS_Store' || base === '.localized' || base.startsWith('._');
+  };
   const fsp = fs.promises;
   const r = { apagados: 0, bytes: 0, mantidas: 0, incertas: 0 };
   const dataRoot = path.join(cacheDir, 'vfs');
@@ -154,6 +159,8 @@ async function limparCacheAntigo(cacheDir, manter) {
     let dirty = false;
     let invalid = false;
     for (const [relative, metaFile] of metadata.files) {
+      // Finder writes these locally on macOS; they never finish uploading, so they must not pin an old cache folder.
+      if (ignoreJunk && isJunk(relative)) continue;
       try {
         const parsed = JSON.parse(await fsp.readFile(metaFile, 'utf8'));
         if (!parsed || typeof parsed.Dirty !== 'boolean') {
