@@ -235,13 +235,27 @@ async function carregarOpcoes() {
   $('infoPastaCache').textContent = o.pastaCache;
   atualizaModo();
 }
+// Applied on click, without Save: the button is far below and a forgotten click lost the change.
+// chamar() cannot be used here: it returns null on errors and `false` is a valid answer.
+$('optAutoStart').onchange = async () => {
+  const box = $('optAutoStart');
+  const wanted = box.checked;
+  box.disabled = true;
+  try {
+    const r = await api.definirAutoStart(wanted);
+    box.checked = r.ok ? r.data : !wanted;
+    if (!r.ok) toast(r.error, true);
+    else if (r.data !== wanted) toast('The system did not keep this change. Check your startup apps settings and your antivirus.', true);
+    else toast(wanted ? 'Tele2Drive will start with your computer.' : 'Tele2Drive will no longer start with your computer.');
+  } finally { box.disabled = false; }
+};
 $('btPastaCache').onclick = async () => {
   const p = await chamar($('btPastaCache'), 'escolherPastaCache');
   if (p) { pastaCacheEscolhida = p; $('infoPastaCache').textContent = p + '  (click Save)'; }
 };
 $('btPastaPadrao').onclick = () => { pastaCacheEscolhida = ''; $('infoPastaCache').textContent = 'Default folder (click Save)'; };
 $('btSalvarOpc').onclick = async () => {
-  const o = { driveName: $('optDriveName').value, autoMount: $('optAutoMount').checked, autoStart: $('optAutoStart').checked, cacheSizeGB: Number($('optCache').value), miniaturas: $('optMiniaturas').checked, modoEnvio: modoEscolhido(), cachePreviasMB: Number($('optPrevias').value) };
+  const o = { driveName: $('optDriveName').value, autoMount: $('optAutoMount').checked, cacheSizeGB: Number($('optCache').value), miniaturas: $('optMiniaturas').checked, modoEnvio: modoEscolhido(), cachePreviasMB: Number($('optPrevias').value) };
   if (pastaCacheEscolhida !== undefined) o.pastaCache = pastaCacheEscolhida;
   const r = await chamar($('btSalvarOpc'), 'salvarOpcoes', o);
   if (!r) return;

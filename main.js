@@ -375,6 +375,14 @@ function setAutoStart(enabled) {
     `[Desktop Entry]\nType=Application\nName=${label}\nExec="${execBin}" --oculto\nHidden=false\nNoDisplay=false\nX-GNOME-Autostart-enabled=true\n`
   );
 }
+// Applied as soon as the box is clicked. Electron does not report a failed registry write, so read
+// the entry back and return what the system really has: the box must not show something untrue.
+ipcMain.handle('definirAutoStart', wrap((enabled) => {
+  setAutoStart(enabled);
+  const real = getAutoStart();
+  engine.log(`Start with the system: ${real ? 'on' : 'off'}${real === !!enabled ? '' : ' (the system did not keep the change)'}`);
+  return real;
+}));
 ipcMain.handle('opcoes', wrap(() => ({
   autoMount: config.autoMount !== false,
   autoStart: getAutoStart(),
@@ -391,7 +399,6 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
   if ('autoMount' in o) config.autoMount = !!o.autoMount;
   if ('cacheSizeGB' in o) engine.setCacheSize(o.cacheSizeGB);
   if ('miniaturas' in o) engine.setMiniaturas(o.miniaturas);
-  if ('autoStart' in o) setAutoStart(o.autoStart);
   const renamed = 'driveName' in o && engine.setDriveName(o.driveName);
   saveConfig(config);
   let remontar = engine.setOpcoesCache({ modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache });
