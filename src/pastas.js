@@ -142,6 +142,13 @@ class Pastas {
     return true;
   }
 
+  /** Key of the folder-channel that holds p, or null when p is not inside a linked one. */
+  pastaCanal(p) {
+    const top = this.topo(p);
+    const e = this.entrada(top);
+    return e && !e.off && norm(p) !== top ? keyOf(top) : null;
+  }
+
   _agendar(delayMs = 8000) {
     clearTimeout(this._timer);
     const delay = Math.max(1000, Math.min(60 * 60 * 1000, Number(delayMs) || 8000));

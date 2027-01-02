@@ -5,7 +5,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { norm, parentOf, baseOf, tagParte: tagMsg } = require('./index-store');
+const { norm, keyOf, parentOf, baseOf, tagParte: tagMsg } = require('./index-store');
 
 const PART_SIZE = (parseInt(process.env.TELEDRIVE_PART_MB, 10) || 1900) * 1024 * 1024; // fati o upload em mensagens do Telegram; ajustavel via env, default historico 1900 MB
 const FAKE_TOTAL = 1024 ** 5; // 1 PB: o Windows mostra a unidade como "infinita"
@@ -39,7 +39,7 @@ class DriveServer {
    */
   constructor({ index, storage, tmpDir, token, log, onActivity, ganchos, partSize }) {
     this.index = index;
-    this.ganchos = ganchos || {}; // canalPara, aoCriarPasta, aoMover, antesDeApagar (pastas = canais)
+    this.ganchos = ganchos || {}; // canalPara, aoCriarPasta, aoMover, antesDeApagar, pastaCanal (pastas = canais)
     this.storage = storage;
     this.token = token || null;
     this.log = log || (() => {});
@@ -48,6 +48,8 @@ class DriveServer {
     this.server = null;
     this.port = 0;
     this.carenciaApagar = 2 * 60 * 1000; // versão antiga de um arquivo substituído: apaga depois de 2 min
+    this.carenciaPasta = 10 * 1000; // file deleted inside a folder-channel: wait this long for the folder's own DELETE
+    this._adiados = new Map(); // folder key -> {parts, timer}: deletions waiting for carenciaPasta
     this.active = new Map(); // id -> {type, name, done, total}
     this.falhas = new Map(); // id -> {id, name, total, done, error, at} (uploads that failed, shown in Transfers)
     // Direct mode: after the user cancels from the app, rclone retries the same PUT. Remember the
@@ -499,11 +501,41 @@ class DriveServer {
 
   async _delete(req, res, p) {
     const manter = this.ganchos.antesDeApagar ? this.ganchos.antesDeApagar(p) : false;
+    const pasta = !manter && this.ganchos.pastaCanal ? this.ganchos.pastaCanal(p) : null;
     const removed = this.index.remove(p);
-    if (!manter) await this._deleteOrphans(removed);
+    if (manter) this._descartarAdiados(keyOf(p));
+    else if (pasta) this._adiarApagar(pasta, removed);
+    else await this._deleteOrphans(removed);
     res.writeHead(204);
     res.end();
   }
+
+  /**
+   * File managers delete a folder one file at a time and send the DELETE of the folder last. Hold the
+   * messages until the deletes in that folder go quiet: if the folder itself goes too, its channel
+   * must stay intact (#72). Every new delete restarts the wait, so big folders are covered.
+   */
+  _adiarApagar(pasta, parts) {
+    const a = this._adiados.get(pasta) || { parts: [], timer: null };
+    a.parts.push(...parts);
+    clearTimeout(a.timer);
+    a.timer = setTimeout(() => this._apagarAdiados(pasta).catch(() => {}), this.carenciaPasta);
+    if (a.timer.unref) a.timer.unref();
+    this._adiados.set(pasta, a);
+  }
+
+  _descartarAdiados(pasta) {
+    const a = this._adiados.get(pasta);
+    if (!a) return [];
+    clearTimeout(a.timer);
+    this._adiados.delete(pasta);
+    return a.parts;
+  }
+
+  async _apagarAdiados(pasta) { await this._deleteOrphans(this._descartarAdiados(pasta)); }
+
+  /** Sends the held deletions right now (the app is closing). */
+  async apagarTodosAdiados() { for (const pasta of [...this._adiados.keys()]) await this._apagarAdiados(pasta); }
 
   async _mkcol(req, res, p) {
     await this._readBody(req);
