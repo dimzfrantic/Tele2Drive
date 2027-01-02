@@ -536,7 +536,10 @@ class Engine {
     this.config.lastBackupMsgId = remoto.msgId;
     this.saveConfig(this.config);
     if (!igualAoRemoto) this.index.changed(); // envia a versão juntada
-    if (prevParts.length) this.apagarOrfas(prevParts).catch(() => {});
+    // A folder taken off the drive on another computer keeps its channel: its messages are not orphans (#72).
+    const guardados = new Set(Object.values(this.index.meta.pastas || {}).filter((e) => e.off && e.ref).map((e) => String(e.ref.id)));
+    const orfas = prevParts.filter((pt) => !(pt.chat && guardados.has(String(pt.chat.id))));
+    if (orfas.length) this.apagarOrfas(orfas).catch(() => {});
     this._carregarChave();
     const depois = this.index.stats().files;
     this.log(`Changes from another computer applied (${depois - antes >= 0 ? '+' : ''}${depois - antes} files).`);
@@ -723,7 +726,7 @@ class Engine {
     const pa = this.pastas;
     this.server = new DriveServer({
       index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(),
-      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), cofreBloqueado: () => this._cofreBloqueado, canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
+      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), cofreBloqueado: () => this._cofreBloqueado, canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), pastaCanal: (p) => pa.pastaCanal(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
     });
     await this.server.listen(0);
     this.log('Local server ready on port', this.server.port);
@@ -918,6 +921,7 @@ class Engine {
     this._pararTimers();
     this.miniaturas.parar();
     await this.mounter.unmount().catch(() => {});
+    if (this.server) await this.server.apagarTodosAdiados().catch(() => {});
     if (this.index.rev && this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; await this.backupNow().catch(() => {}); }
     try { this.index.saveNow(); } catch {}
     if (this.server) { await this.server.close(); this.server = null; }
