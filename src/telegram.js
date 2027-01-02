@@ -435,7 +435,8 @@ class TelegramStorage {
   /** Encaminha mensagens (sem reenviar o arquivo). Retorna os novos ids na mesma ordem. */
   async encaminhar(deRef, ids, paraRef) {
     const r = await this.floodWait.run('messages.ForwardMessages', () => this.client.forwardMessages(this._peerDe(paraRef), { messages: ids, fromPeer: deRef ? this._peerDe(deRef) : this.peer, dropAuthor: true, silent: true }));
-    return ids.map((_, i) => (r[i] && r[i].id) || null);
+    const msgs = (r || []).flat(); // GramJS answers with one list per batch: [[msg, msg]]
+    return ids.map((_, i) => (msgs[i] && msgs[i].id) || null);
   }
 
   /** Para cada id, true se a mensagem ainda existe com arquivo. */
